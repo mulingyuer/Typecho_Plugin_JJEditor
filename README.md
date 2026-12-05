@@ -75,6 +75,17 @@ Gitee仓库：[Typecho_Plugin_JJEditor](https://gitee.com/mulingyuer/Typecho_Plu
 - 公式与 Mermaid 依赖在 `dist/katex`、`dist/js/mermaid.min.js`；不需要这两项功能时可只保留 `Plugin.php`、`README.md` 与 `dist/style.css`、`dist/jj_editor.js`、`dist/js/init.js`、`dist/css/*` 及 `dist/chunks/*` 中主入口引用的语言 chunk。
 - `remark-math` 有意保持 `^5.1.1`：`remark-math` 6（`mdast-util-math` v3）与 bytemd 内置 `remark-parse` 10 组合时，行内/块级公式不再生成 `span.math-inline` / `span.math-display`，而退化为 `code.language-math`，导致 KaTeX 选择器 `.math.math-inline` 失配、公式不出图。升级该包前需先统一 bytemd 与 remark 主版本。
 
+## 构建与发布
+
+- `pnpm typecheck`：仅类型检查。
+- `pnpm build`：类型检查 + 生产构建，只产出/更新 `dist/`。
+- `pnpm verify`：类型检查 + 生产构建。
+- `pnpm build-zip`：校验 `dist/` 后生成 `release/Typecho_Plugin_JJEditor.zip`；未先构建会明确报错。
+- `pnpm update-version`：交互式更新版本号（`bumpp`），并同步 `Plugin.php` 的 `@version` 与 README「当前版本」。
+- `pnpm release`：`update-version` → `verify` → `build-zip` 的完整发布流程。
+
+发布包结构固定为顶层 `Typecho_Plugin_JJEditor/`，其下含 `Plugin.php`、`README.md` 和 `dist/`。`main` 分支推送后由 GitHub Actions 自动构建、打包并发布到 Release。
+
 ## 注意事项
 
 1. 更新插件前请先禁用本插件，更新完插件内容后再启用，以免出现问题。

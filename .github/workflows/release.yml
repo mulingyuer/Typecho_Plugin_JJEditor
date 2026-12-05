@@ -1,0 +1,187 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+# 同一 ref 只允许一个发布运行，避免并发构建互相覆盖 Release/Archive
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build release package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Enable corepack
+        run: corepack enable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Activate pnpm
+        run: |
+          corepack prepare pnpm@11 --activate
+          pnpm --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify version consistency
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
+          PLUGIN_VERSION="$(grep -m1 -oE '@version[[:space:]]+[0-9A-Za-z.+-]+' Plugin.php | awk '{print $2}')"
+          README_VERSION="$(grep -m1 -E '^\|[[:space:]]*当前版本' README.md | awk -F'|' '{print $3}' | tr -d ' ')"
+          if [ -z "$PLUGIN_VERSION" ]; then
+            echo "::error::Plugin.php 中未找到 @version"; exit 1
+          fi
+          if [ -z "$README_VERSION" ]; then
+            echo "::error::README.md 中未找到「当前版本」"; exit 1
+          fi
+          if [ "$PLUGIN_VERSION" != "$PACKAGE_VERSION" ] || [ "$README_VERSION" != "$PACKAGE_VERSION" ]; then
+            echo "::error::版本不一致 package=${PACKAGE_VERSION} plugin=${PLUGIN_VERSION} readme=${README_VERSION}"
+            exit 1
+          fi
+          echo "version=${PACKAGE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "✅ 版本一致：${PACKAGE_VERSION}"
+
+      - name: Typecheck and build
+        run: pnpm verify
+
+      - name: Build zip
+        run: pnpm build-zip
+
+      - name: Verify zip structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="release/Typecho_Plugin_JJEditor.zip"
+          fail() { echo "::error::$1"; exit 1; }
+          [ -f "$ZIP" ] || fail "未生成 ${ZIP}"
+          TOP="$(unzip -Z1 "$ZIP" | awk -F/ '{print $1}' | sort -u)"
+          if [ "$TOP" != "Typecho_Plugin_JJEditor" ]; then
+            fail "zip 顶层目录应为 Typecho_Plugin_JJEditor/，实际为：${TOP}"
+          fi
+          unzip -Z1 "$ZIP" | grep -qx 'Typecho_Plugin_JJEditor/Plugin.php' || fail "zip 缺少 Plugin.php"
+          unzip -Z1 "$ZIP" | grep -qx 'Typecho_Plugin_JJEditor/README.md' || fail "zip 缺少 README.md"
+          for f in style.css jj_editor.js js/init.js css/base.css css/juejin.css css/links.css katex/katex.min.css katex/katex.min.js js/mermaid.min.js; do
+            unzip -Z1 "$ZIP" | grep -qx "Typecho_Plugin_JJEditor/dist/$f" || fail "zip 缺少 dist/$f"
+          done
+          # 压缩副本不应进包
+          if unzip -Z1 "$ZIP" | grep -Eq '\.(gz|br)$'; then
+            fail "zip 内出现 .gz/.br 压缩副本"
+          fi
+          COUNT="$(unzip -Z1 "$ZIP" | wc -l | tr -d ' ')"
+          echo "✅ zip 校验通过：顶层目录 Typecho_Plugin_JJEditor/，条目数 ${COUNT}"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          # 注入 run_id，保证同分支重复运行时制品名唯一、不互相覆盖
+          name: Typecho_Plugin_JJEditor-${{ steps.version.outputs.version }}-${{ github.run_id }}
+          path: release/Typecho_Plugin_JJEditor.zip
+          retention-days: 30
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Resolve tag
+        id: tag
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          REMOTE="$(git ls-remote --tags origin "refs/tags/${TAG}")"
+          if [ -n "$REMOTE" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "name=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Download package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Typecho_Plugin_JJEditor-${{ needs.build.outputs.version }}-${{ github.run_id }}
+          path: ./release
+
+      - name: Create tag if missing
+        if: steps.tag.outputs.exists == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/tags/${TAG}" \
+            -f sha="${GITHUB_SHA}" >/dev/null
+          echo "✅ 已创建标签 ${TAG}（指向 ${GITHUB_SHA}）"
+
+      - name: Publish or update Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          ASSET=./release/Typecho_Plugin_JJEditor.zip
+          BODY="$(gh release view "$TAG" --json body -q '.body' 2>/dev/null || true)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # 复用已有 Release：保留手写说明，同名 asset 覆盖为最新产物
+            if gh release view "$TAG" --json assets -q '.assets[].name' 2>/dev/null | grep -qx 'Typecho_Plugin_JJEditor.zip'; then
+              echo "♻️ Release ${TAG} 已存在同名 Asset，将覆盖"
+            fi
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            if [ -n "$BODY" ]; then
+              gh release create "$TAG" "$ASSET" --title "v${VERSION}" --notes "$BODY" --verify-tag
+            else
+              gh release create "$TAG" "$ASSET" --title "v${VERSION}" --generate-notes --verify-tag
+            fi
+          fi
+          echo "✅ Release ${TAG} 已附带 Typecho_Plugin_JJEditor.zip"
+
+      - name: Verify release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --json assets -q '.assets[].name' | grep -qx 'Typecho_Plugin_JJEditor.zip'
+          echo "✅ Release ${TAG} 已附带 Typecho_Plugin_JJEditor.zip"

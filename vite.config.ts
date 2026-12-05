@@ -27,6 +27,8 @@ export default defineConfig(() => {
 	return {
 		build: {
 			outDir: "dist",
+			// dist 是唯一构建产物目录：每次构建清空重建，避免旧 chunk/静态副本残留进发布包
+			emptyOutDir: true,
 			lib: {
 				entry: "src/main.ts",
 				// 主产物为 ESM：Shiki 语言/主题必须按需动态 import，

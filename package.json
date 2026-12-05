@@ -1,21 +1,26 @@
 {
 	"name": "typecho-plugin-jj_editor",
 	"private": true,
-	"version": "0.0.0",
+	"version": "1.3.1",
 	"type": "module",
 	"scripts": {
 		"typecheck": "tsc --noEmit",
-		"verify": "pnpm typecheck && pnpm build",
 		"watch": "tsc && cross-env mode=development vite build --watch",
-		"build": "tsc && cross-env mode=production vite build",
-		"build-zip": "node --experimental-strip-types ./buildCommand/zip.ts"
+		"build": "pnpm typecheck && cross-env mode=production vite build",
+		"verify": "run-s typecheck build",
+		"update-version": "bumpp --no-commit --no-tag --no-push && node --experimental-strip-types ./buildCommand/updateVersion.ts",
+		"build-zip": "node --experimental-strip-types ./buildCommand/zip.ts",
+		"release": "run-s update-version verify build-zip"
 	},
 	"devDependencies": {
 		"@types/archiver": "^8.0.0",
 		"@types/node": "^26.6.11",
+		"adm-zip": "^0.6.1",
 		"archiver": "^8.0.0",
+		"bumpp": "12.3.0",
 		"cross-env": "^10.1.0",
 		"mermaid": "^12.4.1",
+		"npm-run-all2": "9.0.3",
 		"sass": "^1.108.2",
 		"svelte": "^5.60.2",
 		"typescript": "^7.0.2",

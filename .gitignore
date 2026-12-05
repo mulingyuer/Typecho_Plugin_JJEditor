@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# 发布包目录：只由 pnpm build-zip 生成，不参与构建输入
+release
+
 # Editor directories and files
 !.vscode/extensions.json
 .idea
