@@ -29,16 +29,19 @@ jobs:
       - name: Enable corepack
         run: corepack enable
 
+      - name: Read Node.js version
+        id: node-version
+        run: echo "version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # pnpm 12 需要较新的 Node.js，版本由 .node-version 统一维护
+          node-version: ${{ steps.node-version.outputs.version }}
           cache: pnpm
 
-      - name: Activate pnpm
-        run: |
-          corepack prepare pnpm@11 --activate
-          pnpm --version
+      - name: Activate pnpm from packageManager
+        run: corepack prepare pnpm@12.5.1 --activate && pnpm --version
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

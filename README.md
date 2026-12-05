@@ -70,16 +70,16 @@ Gitee 仓库：[Typecho_Plugin_JJEditor](https://gitee.com/mulingyuer/Typecho_Pl
 
 ### 版本与兼容性
 
-| 项         | 值                                                        |
-| ---------- | --------------------------------------------------------- |
-| 当前版本   | 1.3.1                                                     |
-| Typecho    | 1.3.0（PHP 8.2 实测）                                     |
-| 数据库     | MySQL 5.7 / MySQL 8.0 / SQLite / PostgreSQL 16            |
-| 构建环境   | Node.js 20+、pnpm 9+（实测 Node.js 26 / pnpm 11）         |
-| 构建工具链 | Vite 8、TypeScript 7、Sass 1.108                          |
-| 编辑器核心 | Bytemd 1.22 + Svelte 5                                    |
-| 高亮       | Shiki 4.6（`@shikijs/langs`、`@shikijs/themes` 同步 4.6） |
-| 公式与图表 | KaTeX 0.19、Mermaid 12（仅开启对应开关后加载）            |
+| 项         | 值                                                               |
+| ---------- | ---------------------------------------------------------------- |
+| 当前版本   | 1.3.1                                                            |
+| Typecho    | 1.3.0（PHP 8.2 实测）                                            |
+| 数据库     | MySQL 5.7 / MySQL 8.0 / SQLite / PostgreSQL 16                   |
+| 构建环境   | Node.js 24、pnpm 12.5（`.node-version` / `packageManager` 统一） |
+| 构建工具链 | Vite 8、TypeScript 7、Sass 1.108                                 |
+| 编辑器核心 | Bytemd 1.22 + Svelte 5                                           |
+| 高亮       | Shiki 4.6（`@shikijs/langs`、`@shikijs/themes` 同步 4.6）        |
+| 公式与图表 | KaTeX 0.19、Mermaid 12（仅开启对应开关后加载）                   |
 
 - 发布包固定包含完整资源：公式与 Mermaid 依赖位于 `dist/katex`、`dist/js/mermaid.min.js`，未开启对应开关时不会加载，可放心整包安装。
 
