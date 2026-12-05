@@ -8,7 +8,7 @@
  * 怎么可能会有bug！！！
  */
 import { readdirSync, statSync, createWriteStream } from "node:fs";
-import archiver from "archiver";
+import { ZipArchive } from "archiver";
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -66,7 +66,7 @@ function getDirPath(pathList: Array<string>) {
 
 	//zip
 	const output = createWriteStream(join(rootPath, "Typecho_Plugin_JJEditor.zip"));
-	const archive = archiver("zip", {
+	const archive = new ZipArchive({
 		zlib: { level: 9 }
 	});
 

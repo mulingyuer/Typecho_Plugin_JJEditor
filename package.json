@@ -6,34 +6,31 @@
 	"scripts": {
 		"watch": "tsc && cross-env mode=development vite build --watch",
 		"build": "tsc && cross-env mode=production vite build",
-		"build-zip": "node --loader ts-node/esm ./buildCommand/zip.ts"
+		"build-zip": "node --experimental-strip-types ./buildCommand/zip.ts"
 	},
 	"devDependencies": {
-		"@babel/core": "^7.24.5",
-		"@babel/preset-env": "^7.24.5",
-		"@types/archiver": "^5.3.2",
-		"@types/node": "^20.12.8",
-		"archiver": "^6.0.2",
-		"cross-env": "^7.0.3",
-		"sass": "^1.76.0",
-		"svelte": "^4.2.15",
-		"ts-node": "^10.9.2",
-		"typescript": "^5.4.5",
-		"vite": "^5.2.11",
-		"vite-plugin-compression": "^0.5.1"
+		"@types/archiver": "^8.0.0",
+		"@types/node": "^26.6.11",
+		"archiver": "^8.0.0",
+		"cross-env": "^10.1.0",
+		"mermaid": "10.9.8",
+		"sass": "^1.108.2",
+		"svelte": "^5.60.2",
+		"typescript": "^7.0.2",
+		"vite": "^8.4.1"
 	},
 	"dependencies": {
-		"@bytemd/plugin-gfm": "^1.21.0",
-		"@bytemd/plugin-highlight": "^1.21.0",
-		"@bytemd/plugin-math": "^1.21.0",
-		"@bytemd/plugin-medium-zoom": "^1.21.0",
-		"@bytemd/plugin-mermaid": "^1.21.0",
-		"bytemd": "^1.21.0",
-		"highlight.js": "^11.9.0",
-		"katex": "^0.16.10",
+		"@bytemd/plugin-gfm": "^1.22.0",
+		"@bytemd/plugin-highlight": "^1.22.0",
+		"@bytemd/plugin-math": "^1.22.0",
+		"@bytemd/plugin-medium-zoom": "^1.22.0",
+		"@bytemd/plugin-mermaid": "^1.22.0",
+		"bytemd": "^1.22.0",
+		"highlight.js": "^11.12.0",
+		"katex": "^0.16.47",
 		"rehype-raw": "^7.0.0",
 		"rehype-stringify": "^10.0.0",
-		"remark-math": "^6.0.0",
+		"remark-math": "^5.1.1",
 		"remark-rehype": "^11.1.0"
 	}
 }
