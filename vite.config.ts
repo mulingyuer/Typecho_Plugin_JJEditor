@@ -10,6 +10,7 @@
 import { defineConfig } from "vite";
 import type { PluginOption } from "vite";
 import { compressPlugin } from "./buildCommand/compress.js";
+import { copyPluginPluginFiles } from "./buildCommand/copy.js";
 
 export default defineConfig(() => {
 	/** 插件 */
@@ -23,6 +24,13 @@ export default defineConfig(() => {
 			})
 		);
 	}
+
+	// 插件入口与说明属于静态文件，复制到 dist 后可整目录作为 Typecho 插件目录安装
+	plugins.push(
+		copyPluginPluginFiles({
+			outDir: "dist"
+		})
+	);
 
 	return {
 		build: {

@@ -75,8 +75,17 @@ Gitee仓库：[Typecho_Plugin_JJEditor](https://gitee.com/mulingyuer/Typecho_Plu
 - 公式与 Mermaid 依赖在 `dist/katex`、`dist/js/mermaid.min.js`；不需要这两项功能时可只保留 `Plugin.php`、`README.md` 与 `dist/style.css`、`dist/jj_editor.js`、`dist/js/init.js`、`dist/css/*` 及 `dist/chunks/*` 中主入口引用的语言 chunk。
 - `remark-math` 有意保持 `^5.1.1`：`remark-math` 6（`mdast-util-math` v3）与 bytemd 内置 `remark-parse` 10 组合时，行内/块级公式不再生成 `span.math-inline` / `span.math-display`，而退化为 `code.language-math`，导致 KaTeX 选择器 `.math.math-inline` 失配、公式不出图。升级该包前需先统一 bytemd 与 remark 主版本。
 
+## 源码与产物结构
+
+- `src/Plugin.php` 是唯一的 PHP 源码入口，承载 Typecho Hook 与资源注入逻辑，仓库根目录不再保留或维护第二份入口。
+- `src/main.ts`、`src/core/` 与 `src/styles/` 为前端源码；`public/` 是构建前的静态资源源目录。
+- `dist/` 只保存可直接安装的构建产物（`Plugin.php`、`README.md`、`style.css`、`jj_editor.js`、`js/`、`css/`、`chunks/`、`katex/`），不提交仓库、不手工编辑。
+- Typecho 要求插件入口 PHP 位于插件目录根，因此构建会把 `src/Plugin.php` 复制为 `dist/Plugin.php`、把根 `README.md` 复制为 `dist/README.md`；安装解压后整目录即为插件本身。
+
 ## 构建与发布
 
+- `pnpm dev`：开发监听构建，使用 development 模式，不改变生产构建行为。
+- `pnpm build`：纯生产构建；清空并重建 `dist/`，并复制入口与说明，不执行类型检查。
 - `pnpm typecheck`：仅类型检查。
 - `pnpm lint`：使用 oxlint 静态检测。
 - `pnpm lint:fix`：自动修复可修复的 lint 问题。
@@ -84,13 +93,13 @@ Gitee仓库：[Typecho_Plugin_JJEditor](https://gitee.com/mulingyuer/Typecho_Plu
 - `pnpm format:check`：只检查格式，不修改文件。
 - `pnpm check`：并行执行 `lint` 和 `format:check`。
 - `pnpm fix`：依次执行 `lint:fix` 和 `format`。
-- `pnpm build`：类型检查 + 生产构建，只产出/更新 `dist/`。
-- `pnpm verify`：类型检查 + 生产构建。
-- `pnpm build-zip`：校验 `dist/` 后生成 `release/Typecho_Plugin_JJEditor.zip`；未先构建会明确报错。
-- `pnpm update-version`：交互式更新版本号（`bumpp`），并同步 `Plugin.php` 的 `@version` 与 README「当前版本」。
-- `pnpm release`：`update-version` → `verify` → `build-zip` 的完整发布流程。
+- `pnpm update-version`：交互式更新版本号（`bumpp`），并同步 `src/Plugin.php` 的 `@version` 与 README「当前版本」。
+- `pnpm verify-version`：只校验 `package.json`、`src/Plugin.php` 的 `@version` 与 README「当前版本」一致。
+- `pnpm zip`：仅校验并打包已有 `dist/`，不重新构建。
+- `pnpm build-zip`：先校验版本，再打包已有 `dist/` 生成 `release/Typecho_Plugin_JJEditor.zip`；不隐式执行构建，`dist/` 缺失或未构建会明确报错。
+- `pnpm release`：`update-version` → `build` → `build-zip` 的完整发布流程。
 
-发布包结构固定为顶层 `Typecho_Plugin_JJEditor/`，其下含 `Plugin.php`、`README.md` 和 `dist/`。`main` 分支推送后由 GitHub Actions 自动构建、打包并发布到 Release。
+发布包结构固定为顶层 `Typecho_Plugin_JJEditor/`，其下含唯一入口 `Plugin.php`、`README.md` 和 `dist/`；包内不会出现 `src/`、`node_modules/`、`.git/` 或失效的 `.gz/.br` 副本。`main` 分支推送后由 GitHub Actions 自动构建、打包并发布到 Release。
 
 ## 注意事项
 

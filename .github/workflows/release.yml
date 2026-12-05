@@ -49,10 +49,12 @@ jobs:
         run: |
           set -euo pipefail
           PACKAGE_VERSION="$(node -p "require('./package.json').version")"
-          PLUGIN_VERSION="$(grep -m1 -oE '@version[[:space:]]+[0-9A-Za-z.+-]+' Plugin.php | awk '{print $2}')"
+          # 唯一源码入口在 src/ 下；根目录不再维护 Plugin.php
+          [ -f src/Plugin.php ] || { echo "::error::缺少源码入口 src/Plugin.php"; exit 1; }
+          PLUGIN_VERSION="$(grep -m1 -oE '@version[[:space:]]+[0-9A-Za-z.+-]+' src/Plugin.php | awk '{print $2}')"
           README_VERSION="$(grep -m1 -E '^\|[[:space:]]*当前版本' README.md | awk -F'|' '{print $3}' | tr -d ' ')"
           if [ -z "$PLUGIN_VERSION" ]; then
-            echo "::error::Plugin.php 中未找到 @version"; exit 1
+            echo "::error::src/Plugin.php 中未找到 @version"; exit 1
           fi
           if [ -z "$README_VERSION" ]; then
             echo "::error::README.md 中未找到「当前版本」"; exit 1
@@ -67,8 +69,11 @@ jobs:
       - name: Check lint and formatting
         run: pnpm check
 
-      - name: Typecheck and build
-        run: pnpm verify
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Build
+        run: pnpm build
 
       - name: Build zip
         run: pnpm build-zip
@@ -86,12 +91,29 @@ jobs:
           fi
           unzip -Z1 "$ZIP" | grep -qx 'Typecho_Plugin_JJEditor/Plugin.php' || fail "zip 缺少 Plugin.php"
           unzip -Z1 "$ZIP" | grep -qx 'Typecho_Plugin_JJEditor/README.md' || fail "zip 缺少 README.md"
+          # 入口只允许位于插件包顶层，禁止在 dist/ 等子目录残留第二份
+          ENTRY_COUNT="$(unzip -Z1 "$ZIP" | awk -F/ '$NF=="Plugin.php"' | wc -l | tr -d ' ')"
+          if [ "$ENTRY_COUNT" != "1" ]; then
+            fail "zip 内 Plugin.php 条目必须唯一，实际为 ${ENTRY_COUNT}"
+          fi
           for f in style.css jj_editor.js js/init.js css/base.css css/juejin.css css/links.css katex/katex.min.css katex/katex.min.js js/mermaid.min.js; do
             unzip -Z1 "$ZIP" | grep -qx "Typecho_Plugin_JJEditor/dist/$f" || fail "zip 缺少 dist/$f"
           done
           # 压缩副本不应进包
           if unzip -Z1 "$ZIP" | grep -Eq '\.(gz|br)$'; then
             fail "zip 内出现 .gz/.br 压缩副本"
+          fi
+          # dist 内入口版本必须与源码一致，避免发布包残留旧版本
+          DIST_ENTRY_VERSION="$(unzip -p "$ZIP" 'Typecho_Plugin_JJEditor/Plugin.php' | grep -m1 -oE '@version[[:space:]]+[0-9A-Za-z.+-]+' | awk '{print $2}')"
+          if [ -z "$DIST_ENTRY_VERSION" ]; then
+            fail "zip 内 Plugin.php 未找到 @version"
+          fi
+          if [ "$DIST_ENTRY_VERSION" != "${{ needs.build.outputs.version }}" ]; then
+            fail "zip 内 Plugin.php @version=${DIST_ENTRY_VERSION} 与 package 版本不一致"
+          fi
+          # 不得打包源码目录、依赖或版本控制目录
+          if unzip -Z1 "$ZIP" | grep -Eq '(^|/)(src|node_modules|\.git)/'; then
+            fail "zip 内出现源码/依赖/版本控制目录"
           fi
           COUNT="$(unzip -Z1 "$ZIP" | wc -l | tr -d ' ')"
           echo "✅ zip 校验通过：顶层目录 Typecho_Plugin_JJEditor/，条目数 ${COUNT}"

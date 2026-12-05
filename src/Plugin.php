@@ -314,7 +314,9 @@ class Plugin implements PluginInterface
      */
     private static function pluginDir(): string
     {
-        $base = defined('__TYPECHO_ROOT_DIR__') ? __TYPECHO_ROOT_DIR__ : dirname(__DIR__);
+        // 安装结构：插件根目录下 Plugin.php 与 dist/ 同级；仅开发仓库中本文件位于 src/，
+        // 构建时会复制到发布包插件根目录，因此向上两级即可得到插件根。
+        $base = defined('__TYPECHO_ROOT_DIR__') ? __TYPECHO_ROOT_DIR__ : dirname(__DIR__, 2);
         return rtrim($base, '/\\') . '/usr/plugins/' . self::PLUGIN_DIR . '/';
     }
 

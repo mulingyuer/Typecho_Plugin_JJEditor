@@ -4,10 +4,9 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
+		"dev": "cross-env mode=development vite build --watch",
+		"build": "cross-env mode=production vite build",
 		"typecheck": "tsc --noEmit",
-		"watch": "tsc && cross-env mode=development vite build --watch",
-		"build": "pnpm typecheck && cross-env mode=production vite build",
-		"verify": "run-s typecheck build",
 		"lint": "oxlint",
 		"lint:fix": "oxlint --fix",
 		"format": "oxfmt --write .",
@@ -15,8 +14,10 @@
 		"check": "run-p lint format:check",
 		"fix": "run-s lint:fix format",
 		"update-version": "bumpp --no-commit --no-tag --no-push && node --experimental-strip-types ./buildCommand/updateVersion.ts",
-		"build-zip": "node --experimental-strip-types ./buildCommand/zip.ts",
-		"release": "run-s update-version verify build-zip"
+		"verify-version": "node --experimental-strip-types ./buildCommand/updateVersion.ts --verify-only",
+		"zip": "node --experimental-strip-types ./buildCommand/zip.ts",
+		"build-zip": "run-s verify-version zip",
+		"release": "run-s update-version build build-zip"
 	},
 	"dependencies": {
 		"@bytemd/plugin-gfm": "^1.22.0",

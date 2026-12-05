@@ -81,7 +81,7 @@ function loadTargets(): VersionTargets {
 
 	return {
 		packageVersion,
-		pluginContent: readFile(resolve(rootPath, "Plugin.php"), "Plugin.php"),
+		pluginContent: readFile(resolve(rootPath, "src/Plugin.php"), "src/Plugin.php"),
 		readmeContent: readFile(resolve(rootPath, "README.md"), "README.md")
 	};
 }
@@ -125,13 +125,21 @@ export function verifyVersions(): boolean {
 	return false;
 }
 
-(function init() {
-	const targets = loadTargets();
-	const replaced = applyVersions(targets);
-	writeFile(resolve(rootPath, "Plugin.php"), "Plugin.php", replaced.plugin);
-	writeFile(resolve(rootPath, "README.md"), "README.md", replaced.readme);
+const isVerifyOnly = process.argv.includes("--verify-only");
+
+if (isVerifyOnly) {
 	if (!verifyVersions()) {
 		process.exit(1);
 	}
-	console.log(`✅：版本同步完成，新版本为 ${targets.packageVersion}`);
-})();
+} else {
+	(function init() {
+		const targets = loadTargets();
+		const replaced = applyVersions(targets);
+		writeFile(resolve(rootPath, "src/Plugin.php"), "src/Plugin.php", replaced.plugin);
+		writeFile(resolve(rootPath, "README.md"), "README.md", replaced.readme);
+		if (!verifyVersions()) {
+			process.exit(1);
+		}
+		console.log(`✅：版本同步完成，新版本为 ${targets.packageVersion}`);
+	})();
+}

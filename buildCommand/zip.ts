@@ -24,8 +24,14 @@ const ZIP_PATH = join(RELEASE_DIR, `${PLUGIN_DIR}.zip`);
 /** 包内路径分隔符（zip 规范固定为 /，避免 Windows 解压出嵌套目录） */
 const ZIP_SEP = "/";
 
-/** 根目录白名单文件：显式列出，绝不读取源码、node_modules、日志或版本控制目录 */
+/** dist 顶层白名单文件：显式列出，绝不读取源码、node_modules、日志或版本控制目录 */
 const FILE_WHITELIST = ["Plugin.php", "README.md"] as const;
+
+/** 插件入口相对 dist 的路径：与发布包顶层入口对应，禁止双入口 */
+const PLUGIN_ENTRY = "Plugin.php";
+
+/** Plugin.php 的 @version，用于发布前版本一致性校验 */
+const PLUGIN_VERSION_REG = /(@version\s+)([0-9A-Za-z.+-]+)/;
 
 /** dist 关键产物：主入口、主样式、初始化脚本、友链样式 */
 const REQUIRED_DIST_FILES = [
@@ -61,12 +67,17 @@ interface PackItem {
 	path: string;
 }
 
+/** dist 根目录 */
+function distRoot(): string {
+	return join(rootPath, "dist");
+}
+
 /** 校验 dist 存在且非空 */
 function assertDist(): void {
-	const distRoot = join(rootPath, "dist");
+	const root = distRoot();
 	let stat: ReturnType<typeof statSync>;
 	try {
-		stat = statSync(distRoot);
+		stat = statSync(root);
 	} catch {
 		fail("dist 不存在，请先运行 pnpm build");
 	}
@@ -76,7 +87,7 @@ function assertDist(): void {
 
 	let entries: string[];
 	try {
-		entries = readdirSync(distRoot);
+		entries = readdirSync(root);
 	} catch (error) {
 		fail("读取 dist 失败", error);
 	}
@@ -87,8 +98,8 @@ function assertDist(): void {
 
 /** 打包前全量存在性校验：过滤只决定包内是否保留，不影响能否打包 */
 function validateRequiredFiles(): void {
-	const missing = [...REQUIRED_DIST_FILES, ...REQUIRED_OPTIONAL_FILES].filter(
-		(file) => !existsSync(join(rootPath, "dist", file))
+	const missing = [...FILE_WHITELIST, ...REQUIRED_DIST_FILES, ...REQUIRED_OPTIONAL_FILES].filter(
+		(file) => !existsSync(join(distRoot(), file))
 	);
 	if (missing.length > 0) {
 		fail(`dist 缺少必需文件：${missing.join(", ")}`);
@@ -114,12 +125,12 @@ function keepFile(segments: string[]): boolean {
 
 /** 取相对 dist 的路径（正斜杠），并拒绝越出 dist 的结果 */
 function distRelative(full: string): string[] {
-	const distRoot = resolve(rootPath).replace(/\\/g, ZIP_SEP) + `${ZIP_SEP}dist${ZIP_SEP}`;
+	const prefix = resolve(distRoot()).replace(/\\/g, ZIP_SEP) + ZIP_SEP;
 	const normalized = full.replace(/\\/g, ZIP_SEP);
-	if (!normalized.startsWith(distRoot)) {
+	if (!normalized.startsWith(prefix)) {
 		fail(`文件不在 dist 目录下：${full}`);
 	}
-	return splitSegments(normalized.slice(distRoot.length));
+	return splitSegments(normalized.slice(prefix.length));
 }
 
 /** 收集需要打包的文件 */
@@ -129,15 +140,22 @@ function collectItems(): PackItem[] {
 
 	const items: PackItem[] = [];
 
+	// Typecho 要求入口 PHP 位于插件包顶层；dist/Plugin.php 是唯一源码入口，
+	// dist 内其余产物统一落在 <plugin>/dist/ 下，避免出现第二份 Plugin.php
+	const entry = join(distRoot(), PLUGIN_ENTRY);
+	if (!existsSync(entry) || !statSync(entry).isFile()) {
+		fail(`缺少插件入口：dist/${PLUGIN_ENTRY}`);
+	}
+	items.push({ name: `${PLUGIN_DIR}/${PLUGIN_ENTRY}`, path: entry });
+
 	for (const fileName of FILE_WHITELIST) {
-		const full = join(rootPath, fileName);
+		if (fileName === PLUGIN_ENTRY) continue;
+		const full = join(distRoot(), fileName);
 		if (!existsSync(full) || !statSync(full).isFile()) {
-			fail(`缺少根目录白名单文件：${fileName}`);
+			fail(`缺少 dist 顶层文件：${fileName}`);
 		}
 		items.push({ name: `${PLUGIN_DIR}/${fileName}`, path: full });
 	}
-
-	const distRoot = join(rootPath, "dist");
 
 	const walk = (dir: string) => {
 		for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -150,13 +168,15 @@ function collectItems(): PackItem[] {
 
 			const segments = distRelative(full);
 			if (segments.length === 0 || segments.some((part) => part === "..")) continue;
+			// dist 顶层白名单文件已提升为插件包顶层文件，避免重复进入 dist 子目录
+			if (segments.length === 1 && (FILE_WHITELIST as readonly string[]).includes(segments[0])) continue;
 			if (!keepFile(segments)) continue;
 
 			// 安装结构：<plugin>/dist/<sub>/<file>；Plugin.php 用 pluginAssetUrl + '/dist' 定位
 			items.push({ name: `${PLUGIN_DIR}/dist/${segments.join(ZIP_SEP)}`, path: full });
 		}
 	};
-	walk(distRoot);
+	walk(distRoot());
 
 	const seen = new Set(items.map((item) => item.name));
 	if (seen.size !== items.length) {
@@ -202,7 +222,33 @@ function readZipEntries(file: string): string[] {
 	return names;
 }
 
-/** 流关闭后校验最终产物：顶层目录唯一、必需文件齐全、条目数与打包输入一致 */
+/** zip 内入口版本与 package.json 一致性：避免发布包残留旧版本入口 */
+function verifyEntryVersion(): void {
+	const packagePath = join(rootPath, "package.json");
+	let packageVersion: string;
+	try {
+		const data = JSON.parse(readFileSync(packagePath, "utf-8")) as { version?: unknown };
+		if (typeof data.version !== "string" || data.version.trim() === "") {
+			fail("package.json 版本号无效或为空");
+		}
+		packageVersion = data.version.trim();
+	} catch (error) {
+		fail("读取 package.json 失败", error);
+	}
+
+	const entryPath = join(distRoot(), PLUGIN_ENTRY);
+	const content = readFileSync(entryPath, "utf-8");
+	const matched = content.match(PLUGIN_VERSION_REG);
+	if (!matched) {
+		fail(`dist/${PLUGIN_ENTRY} 中未找到 @version`);
+	}
+	if (matched[2] !== packageVersion) {
+		fail(`dist/${PLUGIN_ENTRY} @version=${matched[2]} 与 package.json=${packageVersion} 不一致`);
+	}
+	console.log(`✅：dist/${PLUGIN_ENTRY} 版本一致 ${matched[2]}`);
+}
+
+/** 流关闭后校验最终产物：顶层目录唯一、必需文件齐全、入口唯一、条目数与打包输入一致 */
 function verifyZip(expectedCount: number): void {
 	if (!existsSync(ZIP_PATH)) {
 		fail("打包完成后未找到 zip 文件");
@@ -232,6 +278,13 @@ function verifyZip(expectedCount: number): void {
 			fail(`zip 内缺少根文件：${PLUGIN_DIR}/${fileName}`);
 		}
 	}
+
+	// 入口只允许出现在插件包顶层；源码副本不得残留在 dist/ 或其他子目录
+	const entryEntries = fileNames.filter((name) => name.split("/").pop() === PLUGIN_ENTRY);
+	if (entryEntries.length !== 1 || entryEntries[0] !== `${PLUGIN_DIR}/${PLUGIN_ENTRY}`) {
+		fail(`zip 内插件入口必须唯一且为 ${PLUGIN_DIR}/${PLUGIN_ENTRY}，实际为：${entryEntries.join(", ")}`);
+	}
+
 	for (const file of REQUIRED_DIST_FILES) {
 		if (!fileNames.includes(`${PLUGIN_DIR}/dist/${file}`)) {
 			fail(`zip 内缺少关键产物：${PLUGIN_DIR}/dist/${file}`);
@@ -248,6 +301,7 @@ function verifyZip(expectedCount: number): void {
 
 (function init() {
 	const items = collectItems();
+	verifyEntryVersion();
 
 	// 旧包先删再打：写入失败时不会把旧包误当成新产物
 	rmSync(RELEASE_DIR, { recursive: true, force: true });
