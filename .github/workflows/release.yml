@@ -64,6 +64,9 @@ jobs:
           echo "version=${PACKAGE_VERSION}" >> "$GITHUB_OUTPUT"
           echo "✅ 版本一致：${PACKAGE_VERSION}"
 
+      - name: Check lint and formatting
+        run: pnpm check
+
       - name: Typecheck and build
         run: pnpm verify
 

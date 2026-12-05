@@ -8,22 +8,14 @@
  */
 import AdmZip from "adm-zip";
 import { ZipArchive } from "archiver";
-import {
-	createWriteStream,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	readdirSync,
-	rmSync,
-	statSync
-} from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+const currentFilename = fileURLToPath(import.meta.url);
+const currentDirname = dirname(currentFilename);
 /** 仓库根目录 */
-const rootPath = resolve(__dirname, "../");
+const rootPath = resolve(currentDirname, "../");
 /** 插件目录名（压缩包顶层目录 / Typecho 安装目录同名） */
 const PLUGIN_DIR = "Typecho_Plugin_JJEditor";
 /** 唯一发布包目录与文件，避免旧包残留被误当成新产物 */
@@ -46,11 +38,7 @@ const REQUIRED_DIST_FILES = [
 ] as const;
 
 /** 可选功能基础资源：缺失即视为产物不完整，不允许静默漏打包 */
-const REQUIRED_OPTIONAL_FILES = [
-	"katex/katex.min.css",
-	"katex/katex.min.js",
-	"js/mermaid.min.js"
-] as const;
+const REQUIRED_OPTIONAL_FILES = ["katex/katex.min.css", "katex/katex.min.js", "js/mermaid.min.js"] as const;
 
 /** 进包的 katex 后缀：字体仅保留 woff/woff2；contrib（mhchem 等）与说明文档不进包 */
 const KATEX_KEEP_EXT = [".css", ".js"];
@@ -255,9 +243,7 @@ function verifyZip(expectedCount: number): void {
 	}
 
 	const sizeMB = Math.floor((statSync(ZIP_PATH).size / (1024 * 1024)) * 100) / 100;
-	console.log(
-		`✅：zip 校验通过，顶层目录 ${PLUGIN_DIR}/，文件数 ${fileNames.length}，大小 ${sizeMB} MB`
-	);
+	console.log(`✅：zip 校验通过，顶层目录 ${PLUGIN_DIR}/，文件数 ${fileNames.length}，大小 ${sizeMB} MB`);
 }
 
 (function init() {

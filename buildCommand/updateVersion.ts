@@ -11,10 +11,10 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+const currentFilename = fileURLToPath(import.meta.url);
+const currentDirname = dirname(currentFilename);
 /** 仓库根目录 */
-const rootPath = resolve(__dirname, "../");
+const rootPath = resolve(currentDirname, "../");
 
 interface PackageData {
 	version?: unknown;
@@ -100,14 +100,8 @@ function assertReplaceable(targets: VersionTargets): void {
 function applyVersions(targets: VersionTargets): { plugin: string; readme: string } {
 	assertReplaceable(targets);
 	return {
-		plugin: targets.pluginContent.replace(
-			PLUGIN_VERSION_REG,
-			`$1${targets.packageVersion}`
-		),
-		readme: targets.readmeContent.replace(
-			README_VERSION_REG,
-			`$1${targets.packageVersion}$3`
-		)
+		plugin: targets.pluginContent.replace(PLUGIN_VERSION_REG, `$1${targets.packageVersion}`),
+		readme: targets.readmeContent.replace(README_VERSION_REG, `$1${targets.packageVersion}$3`)
 	};
 }
 

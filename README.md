@@ -50,16 +50,16 @@ Gitee仓库：[Typecho_Plugin_JJEditor](https://gitee.com/mulingyuer/Typecho_Plu
 
 ## 版本与兼容性
 
-| 项 | 值 |
-| --- | --- |
-| 当前版本 | 1.3.1 |
-| Typecho | 1.3.0（PHP 8.2 实测） |
-| 数据库 | MySQL 5.7 / MySQL 8.0 / SQLite / PostgreSQL 16 |
-| 构建环境 | Node.js 20+、pnpm 9+（实测 Node.js 26 / pnpm 11） |
-| 构建工具链 | Vite 8、TypeScript 7、Sass 1.108 |
-| 编辑器核心 | Bytemd 1.22 + Svelte 5 |
-| 高亮 | Shiki 4.6（`@shikijs/langs`、`@shikijs/themes` 同步 4.6） |
-| 公式与图表 | KaTeX 0.19、Mermaid 12（仅开启对应开关后加载） |
+| 项         | 值                                                        |
+| ---------- | --------------------------------------------------------- |
+| 当前版本   | 1.3.1                                                     |
+| Typecho    | 1.3.0（PHP 8.2 实测）                                     |
+| 数据库     | MySQL 5.7 / MySQL 8.0 / SQLite / PostgreSQL 16            |
+| 构建环境   | Node.js 20+、pnpm 9+（实测 Node.js 26 / pnpm 11）         |
+| 构建工具链 | Vite 8、TypeScript 7、Sass 1.108                          |
+| 编辑器核心 | Bytemd 1.22 + Svelte 5                                    |
+| 高亮       | Shiki 4.6（`@shikijs/langs`、`@shikijs/themes` 同步 4.6） |
+| 公式与图表 | KaTeX 0.19、Mermaid 12（仅开启对应开关后加载）            |
 
 可选功能说明：
 
@@ -78,6 +78,12 @@ Gitee仓库：[Typecho_Plugin_JJEditor](https://gitee.com/mulingyuer/Typecho_Plu
 ## 构建与发布
 
 - `pnpm typecheck`：仅类型检查。
+- `pnpm lint`：使用 oxlint 静态检测。
+- `pnpm lint:fix`：自动修复可修复的 lint 问题。
+- `pnpm format`：使用 oxfmt 格式化受支持的源码文件。
+- `pnpm format:check`：只检查格式，不修改文件。
+- `pnpm check`：并行执行 `lint` 和 `format:check`。
+- `pnpm fix`：依次执行 `lint:fix` 和 `format`。
 - `pnpm build`：类型检查 + 生产构建，只产出/更新 `dist/`。
 - `pnpm verify`：类型检查 + 生产构建。
 - `pnpm build-zip`：校验 `dist/` 后生成 `release/Typecho_Plugin_JJEditor.zip`；未先构建会明确报错。

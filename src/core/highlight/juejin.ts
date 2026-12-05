@@ -30,7 +30,10 @@ export const juejinTheme: ThemeRegistration = {
 			],
 			settings: { foreground: "teal" }
 		},
-		{ scope: ["string", "punctuation.definition.string", "string.doctag", "meta.diff"], settings: { foreground: "#d14" } },
+		{
+			scope: ["string", "punctuation.definition.string", "string.doctag", "meta.diff"],
+			settings: { foreground: "#d14" }
+		},
 		{
 			scope: ["entity.name.section", "entity.name.tag", "entity.name.selector", "selector-id", "markup.heading"],
 			settings: { foreground: "#900", fontStyle: "bold" }
@@ -46,7 +49,10 @@ export const juejinTheme: ThemeRegistration = {
 			],
 			settings: { foreground: "#458", fontStyle: "bold" }
 		},
-		{ scope: ["meta.tag", "entity.other.attribute-name", "markup.tag", "attribute-name"], settings: { foreground: "navy", fontStyle: "" } },
+		{
+			scope: ["meta.tag", "entity.other.attribute-name", "markup.tag", "attribute-name"],
+			settings: { foreground: "navy", fontStyle: "" }
+		},
 		{ scope: ["string.regexp", "markup.underline.link", "link"], settings: { foreground: "#009926" } },
 		{
 			scope: ["constant.other.symbol", "punctuation.definition.list", "markup.bullet", "markup.symbol"],

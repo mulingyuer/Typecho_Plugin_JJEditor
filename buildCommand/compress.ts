@@ -80,7 +80,7 @@ export function compressPlugin({ outDir, verbose = true }: CompressOptions): Plu
 							}
 						})
 					});
-				} catch (error) {
+				} catch {
 					logger.error(`[jj-local-compression] compress failed: ${relative}`);
 					continue;
 				}

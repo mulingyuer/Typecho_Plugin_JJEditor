@@ -1,0 +1,21 @@
+{
+	"ignorePatterns": ["dist/", "public/", "node_modules/", ".git/", "release/"],
+	"env": {
+		"browser": true,
+		"es2022": true,
+		"node": true
+	},
+	"plugins": ["typescript", "import"],
+	"categories": {
+		"correctness": "warn",
+		"suspicious": "warn",
+		"perf": "warn"
+	},
+	"rules": {
+		"import/no-unassigned-import": "off",
+		"no-await-in-loop": "off",
+		"no-shadow": "off",
+		"no-underscore-dangle": "off",
+		"no-this-alias": "off"
+	}
+}
