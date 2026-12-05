@@ -34,6 +34,9 @@ interface KaTeX {
 	render(tex: string, element: HTMLElement, options?: KatexRenderOptions): void;
 }
 
+/** 已渲染标记，避免重复渲染同一节点 */
+const RENDERED_ATTR = "data-math-rendered";
+
 const icons = {
 	Formula:
 		'<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="none" viewBox="0 0 48 48"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="4" d="m40 9-3-3H8l18 18L8 42h29l3-3"/></svg>',
@@ -86,8 +89,8 @@ export default function math(options: MathPluginOptions = {}): BytemdPlugin {
 	const locale: MathLocale = { ...en, ...options.locale };
 	const katexOptions = options.katexOptions ?? {};
 	/** 全局 katex（由 Plugin.php 注入到 window） */
-	let katex = (window as unknown as { katex?: KaTeX }).katex;
-	let pending: Promise<KaTeX> | null = null;
+	let katex: KaTeX | undefined = (window as unknown as { katex?: KaTeX }).katex;
+	let pending: Promise<KaTeX | undefined> | null = null;
 
 	const load = async (): Promise<KaTeX | undefined> => {
 		if (katex) return katex;
@@ -98,6 +101,10 @@ export default function math(options: MathPluginOptions = {}): BytemdPlugin {
 					katex = instance;
 					return instance;
 				})
+				.catch((error) => {
+					console.warn("[Typecho_Plugin_JJEditor] KaTeX 加载失败，公式已保留原始文本：", error);
+					return undefined;
+				})
 				.finally(() => {
 					pending = null;
 				});
@@ -105,21 +112,28 @@ export default function math(options: MathPluginOptions = {}): BytemdPlugin {
 		return pending;
 	};
 
+	/** 渲染单个公式节点；失败或缺失实例时保留原始文本 */
+	const renderNode = (el: Element, instance: KaTeX, displayMode: boolean) => {
+		if (!(el instanceof HTMLElement)) return;
+		if (el.getAttribute(RENDERED_ATTR) === "1") return;
+		const tex = el.textContent ?? "";
+		try {
+			instance.render(tex, el, { ...katexOptions, throwOnError: false, displayMode });
+			el.setAttribute(RENDERED_ATTR, "1");
+		} catch (error) {
+			console.warn("[Typecho_Plugin_JJEditor] 公式渲染失败，已保留原始文本：", error);
+		}
+	};
+
 	return {
 		remark: (processor) => processor.use(remarkMath),
 		viewerEffect({ markdownBody }: { markdownBody: HTMLElement }) {
 			const renderMath = async (selector: string, displayMode: boolean) => {
-				const els = markdownBody.querySelectorAll(selector);
+				const els = Array.from(markdownBody.querySelectorAll<HTMLElement>(selector));
 				if (els.length === 0) return;
 				const instance = await load();
 				if (!instance) return;
-				els.forEach((el) => {
-					instance.render((el as HTMLElement).innerText, el as HTMLElement, {
-						...katexOptions,
-						throwOnError: false,
-						displayMode
-					});
-				});
+				els.forEach((el) => renderNode(el, instance, displayMode));
 			};
 			renderMath(".math.math-inline", false);
 			renderMath(".math.math-display", true);

@@ -55,16 +55,33 @@ interface MermaidInstance {
 	render(id: string, text: string, element?: HTMLElement): Promise<{ svg: string }>;
 }
 
+/** 已处理标记，避免重复替换源码节点 */
+const HANDLED_ATTR = "data-mermaid-handled";
+/** 渲染容器 id 前缀 */
+const CONTAINER_ID_PREFIX = "bytemd-mermaid-";
+/** 全局自增，保证同一页面每次渲染 id 唯一 */
+let containerSeq = 0;
+
 /** 读取 window 上的依赖全局变量（避免与依赖包自身的 UMD 类型声明冲突） */
 function readGlobal<K extends string, T>(key: K): T | undefined {
 	return (window as unknown as Record<string, unknown>)[key] as T | undefined;
 }
 
+/** 从 code 节点解析 mermaid 源码文本 */
+function readMermaidSource(code: HTMLElement): string {
+	const lines = Array.from(code.querySelectorAll("span.line"));
+	if (lines.length > 0) {
+		return lines.map((line) => (line.textContent ?? "").replace(/\n$/, "")).join("\n");
+	}
+	return code.textContent ?? "";
+}
+
 export default function mermaid(options: MermaidPluginOptions = {}): BytemdPlugin {
 	const { locale: _locale, ...mermaidConfig } = options;
 	const locale: MermaidLocale = { ...en, ..._locale };
-	let m = readGlobal<"mermaid", MermaidInstance>("mermaid");
-	let pending: Promise<MermaidInstance> | null = null;
+	let m: MermaidInstance | undefined = readGlobal<"mermaid", MermaidInstance>("mermaid");
+	let pending: Promise<MermaidInstance | undefined> | null = null;
+	let initialized = false;
 
 	const load = async (): Promise<MermaidInstance | undefined> => {
 		if (m) return m;
@@ -75,11 +92,47 @@ export default function mermaid(options: MermaidPluginOptions = {}): BytemdPlugi
 					m = instance;
 					return instance;
 				})
+				.catch((error) => {
+					console.warn("[Typecho_Plugin_JJEditor] Mermaid 加载失败，已保留源码：", error);
+					return undefined;
+				})
 				.finally(() => {
 					pending = null;
 				});
 		}
 		return pending;
+	};
+
+	/**
+	 * 渲染单个 mermaid 代码块。
+	 *
+	 * 渲染失败或依赖缺失时把 `<pre><code>` 源码放回原位，保证内容不丢失，
+	 * 也不影响同页其它代码块与文章预览。
+	 */
+	const renderBlock = async (code: HTMLElement, instance: MermaidInstance) => {
+		const pre = code.parentElement;
+		if (!pre || !(pre instanceof HTMLPreElement)) return;
+		if (pre.getAttribute(HANDLED_ATTR) === "1") return;
+
+		const source = readMermaidSource(code).trim();
+		if (!source) return;
+
+		const container = document.createElement("div");
+		container.className = "bytemd-mermaid";
+		container.style.lineHeight = "initial";
+
+		pre.setAttribute(HANDLED_ATTR, "1");
+		pre.replaceWith(container);
+
+		try {
+			const id = `${CONTAINER_ID_PREFIX}${Date.now()}-${containerSeq++}`;
+			const { svg } = await instance.render(id, source, container);
+			container.innerHTML = svg;
+		} catch (error) {
+			console.warn("[Typecho_Plugin_JJEditor] Mermaid 渲染失败，已保留源码：", error);
+			container.replaceWith(pre);
+			pre.removeAttribute(HANDLED_ATTR);
+		}
 	};
 
 	const actionItems: Array<{ title: string; code: string }> = [
@@ -192,29 +245,24 @@ another task      : 24d`
 
 	return {
 		viewerEffect({ markdownBody }: { markdownBody: HTMLElement }) {
-			(async () => {
-				const els = markdownBody.querySelectorAll("pre>code.language-mermaid");
+			void (async () => {
+				const els = Array.from(markdownBody.querySelectorAll<HTMLElement>("pre > code.language-mermaid"));
 				if (els.length === 0) return;
 				const instance = await load();
-				if (!instance) return;
-				if (mermaidConfig) {
+				if (!instance) {
+					// 依赖不可用时保留 pre>code 源码，不阻塞普通预览
+					return;
+				}
+				if (!initialized) {
+					initialized = true;
 					instance.initialize(mermaidConfig);
 				}
-				els.forEach((el, i) => {
-					const pre = el.parentElement;
-					const source = el.textContent ?? "";
-					const container = document.createElement("div");
-					container.classList.add("bytemd-mermaid");
-					container.style.lineHeight = "initial";
-					pre?.replaceWith(container);
-					instance
-						.render(`bytemd-mermaid-${Date.now()}-${i}`, source, container)
-						.then((svgCode) => {
-							container.innerHTML = svgCode.svg;
-						})
-						.catch(() => {});
-				});
-			})();
+				for (const el of els) {
+					await renderBlock(el, instance);
+				}
+			})().catch((error) => {
+				console.warn("[Typecho_Plugin_JJEditor] Mermaid 预览处理失败：", error);
+			});
 		},
 		actions: [
 			{

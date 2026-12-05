@@ -16,7 +16,7 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
  *
  * @package Typecho_Plugin_JJEditor
  * @author mulingyuer
- * @version 1.3.0
+ * @version 1.3.1
  * @link https://github.com/mulingyuer/Typecho_Plugin_JJEditor
  */
 class Plugin implements PluginInterface
@@ -109,8 +109,8 @@ class Plugin implements PluginInterface
         }
 
         // 主样式是编辑器可用前提；缺失时给出可定位诊断而不是静默失败
-        if (!self::resourceExists('dist/style.css', false) || !self::resourceExists('dist/jj_editor.iife.js', false)) {
-            return $header . self::diagnosticComment('dist/style.css 或 dist/jj_editor.iife.js 缺失，请确认已执行构建');
+        if (!self::resourceExists('dist/style.css', false) || !self::resourceExists('dist/jj_editor.js', false)) {
+            return $header . self::diagnosticComment('dist/style.css 或 dist/jj_editor.js 缺失，请确认已执行构建');
         }
 
         // 主脚本是编辑器入口；缺失时不注入任何可选资源，避免半加载
@@ -128,7 +128,7 @@ class Plugin implements PluginInterface
             return;
         }
 
-        echo self::getEditorJS();
+        echo self::getEditorModule();
     }
 
     /**
@@ -416,30 +416,32 @@ class Plugin implements PluginInterface
     }
 
     /**
-     * 获取编辑器 JavaScript 脚本
+     * 获取编辑器模块脚本
+     *
+     * 预览高亮使用 Shiki 运行时，语言/主题按需动态 import，因此主入口为 ESM。
      *
      * @return string
      */
-    public static function getEditorJS()
+    public static function getEditorModule()
     {
         $config = self::getConfig();
         $pluginHref = self::pluginAssetUrl() . '/dist';
-        $script = self::generatedScript($pluginHref . '/js/init.js') .
-            self::generatedScript($pluginHref . '/js/highlight.min.js');
 
-        // 是否解析数学公式（可选资源）
+        $init = '<script src="' . htmlspecialchars($pluginHref . '/js/init.js', ENT_QUOTES) . '"></script>';
+
+        // 公式、mermaid 依赖仍由传统脚本注入，保持与 optional 逻辑一致
+        $deps = '';
         if ($config['math'] === self::VALUE_ON && self::resourceExists('dist/katex/katex.min.js', false)) {
-            $script .= self::generatedScript($pluginHref . '/katex/katex.min.js');
+            $deps .= self::generatedScript($pluginHref . '/katex/katex.min.js');
         }
-        // 是否开启 mermaid 图表（可选资源）
         if ($config['mermaid'] === self::VALUE_ON && self::resourceExists('dist/js/mermaid.min.js', false)) {
-            $script .= self::generatedScript($pluginHref . '/js/mermaid.min.js');
+            $deps .= self::generatedScript($pluginHref . '/js/mermaid.min.js');
         }
 
-        // iife 主入口
-        $script .= self::generatedScript($pluginHref . '/jj_editor.iife.js');
+        // 主入口为 ESM（Shiki 语言/主题必须按需 import）
+        $entry = '<script type="module" src="' . htmlspecialchars($pluginHref . '/jj_editor.js', ENT_QUOTES) . '"></script>';
 
-        return $script;
+        return $init . $deps . $entry;
     }
 
     /**

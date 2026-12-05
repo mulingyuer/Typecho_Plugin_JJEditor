@@ -29,19 +29,21 @@ export default defineConfig(() => {
 			outDir: "dist",
 			lib: {
 				entry: "src/main.ts",
-				name: "JJEditor",
-				fileName: "jj_editor",
-				formats: ["iife"]
+				// 主产物为 ESM：Shiki 语言/主题必须按需动态 import，
+				// 单入口 iife 会强制内联动态导入，导致 360 门语言无法按需加载。
+				formats: ["es"]
 			},
 			rollupOptions: {
-				// 确保外部化处理那些你不想打包进库的依赖
-				external: ["highlight.js", "mermaid", "katex"],
+				// 确保外部化处理那些你不想打包进库的依赖（mermaid/katex 由 Plugin.php 单独注入）
+				external: ["mermaid", "katex"],
 				output: {
 					// 固定 CSS 产物名，保持 Plugin.php 中的资源路径不变；其余资源沿用默认命名
-					assetFileNames: (asset) => (asset.name?.endsWith(".css") ? "style.[ext]" : "[name]-[hash].[ext]")
+					assetFileNames: (asset) => (asset.name?.endsWith(".css") ? "style.[ext]" : "[name]-[hash].[ext]"),
+					entryFileNames: "jj_editor.js",
+					chunkFileNames: "chunks/[name]-[hash].js"
 				}
 			},
-			sourcemap: true
+			sourcemap: false
 		},
 		define: {
 			// 仅替换依赖内部使用的 NODE_ENV；源码未使用 process.env，
