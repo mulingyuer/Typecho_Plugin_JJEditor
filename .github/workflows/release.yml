@@ -111,7 +111,7 @@ jobs:
           if [ -z "$DIST_ENTRY_VERSION" ]; then
             fail "zip 内 Plugin.php 未找到 @version"
           fi
-          if [ "$DIST_ENTRY_VERSION" != "${{ needs.build.outputs.version }}" ]; then
+          if [ "$DIST_ENTRY_VERSION" != "${{ steps.version.outputs.version }}" ]; then
             fail "zip 内 Plugin.php @version=${DIST_ENTRY_VERSION} 与 package 版本不一致"
           fi
           # 不得打包源码目录、依赖或版本控制目录
