@@ -216,7 +216,7 @@ export class JJEditor {
 		const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
 		const originalSetter = descriptor.set!;
 		// timer
-		let timer: NodeJS.Timeout | null = null;
+		let timer: ReturnType<typeof setTimeout> | null = null;
 
 		Object.defineProperty(textarea, "value", {
 			set(newValue) {

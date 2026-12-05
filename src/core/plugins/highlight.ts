@@ -7,22 +7,59 @@
  * @FilePath: /Typecho_Plugin_JJEditor/src/core/plugins/highlight.ts
  * 怎么可能会有bug！！！
  */
-// @ts-nocheck
-export default function highlight({ init } = {}) {
-	let hljs = window.hljs;
+import type { BytemdPlugin, BytemdEditorContext } from "bytemd";
+
+/** highlight.js 实例（可能来自全局变量或动态导入） */
+type Hljs = {
+	highlightElement(element: HTMLElement): void;
+};
+
+export interface HighlightPluginOptions {
+	/** 首次加载完成后的回调 */
+	init?: (hljs: Hljs) => void | Promise<void>;
+}
+
+/** 读取 window 上的依赖全局变量（避免与依赖包自身的 UMD 类型声明冲突） */
+function readGlobal<K extends string, T>(key: K): T | undefined {
+	return (window as unknown as Record<string, unknown>)[key] as T | undefined;
+}
+
+/** 代码高亮插件：对预览区 pre > code 调用 highlight.js */
+export default function highlight(options: HighlightPluginOptions = {}): BytemdPlugin {
+	const { init } = options;
+	let hljs = readGlobal<"hljs", Hljs>("hljs");
+	let pending: Promise<Hljs> | null = null;
+
+	const load = async (): Promise<Hljs | undefined> => {
+		if (hljs) return hljs;
+		if (!pending) {
+			pending = import("highlight.js")
+				.then((m) => {
+					const instance = m.default as unknown as Hljs;
+					hljs = instance;
+					return instance;
+				})
+				.finally(() => {
+					pending = null;
+				});
+		}
+		return pending;
+	};
+
 	return {
-		viewerEffect({ markdownBody }) {
+		viewerEffect({ markdownBody }: { markdownBody: HTMLElement }) {
 			(async () => {
 				const els = markdownBody.querySelectorAll("pre>code");
 				if (els.length === 0) return;
-				if (!hljs) {
-					hljs = await import("highlight.js").then((m) => m.default);
-					if (init) await init(hljs);
-				}
+				const instance = await load();
+				if (!instance) return;
+				if (init) await init(instance);
 				els.forEach((el) => {
-					hljs.highlightElement(el);
+					instance.highlightElement(el as HTMLElement);
 				});
 			})();
 		}
 	};
 }
+
+export type { BytemdEditorContext };

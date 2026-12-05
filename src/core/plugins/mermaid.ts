@@ -1,34 +1,43 @@
-/*
- * @Author: mulingyuer
- * @Date: 2023-08-27 15:13:31
- * @LastEditTime: 2023-08-27 22:38:23
- * @LastEditors: mulingyuer
- * @Description: mermaid
- * @FilePath: /Typecho_Plugin_JJEditor/src/core/plugins/mermaid.ts
- * 怎么可能会有bug！！！
- */
-// @ts-nocheck
+﻿import type { BytemdPlugin } from "bytemd";
+import type { MermaidConfig } from "mermaid";
 
 const icons = {
 	ChartGraph:
 		'<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="none" viewBox="0 0 48 48"><path stroke="currentColor" stroke-linejoin="round" stroke-width="4" d="M17 6h14v9H17zM6 33h14v9H6zM28 33h14v9H28z"/><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="4" d="M24 16v8M13 33v-9h22v9"/></svg>'
 };
+
+const classDiagram = "Class diagram";
 const er = "Entity relationship diagram";
 const flowchart = "Flow chart";
 const gantt = "Gantt chart";
-const mermaid$1 = "Mermaid diagrams";
+const mermaidLabel = "Mermaid diagrams";
 const mindmap = "Mindmaps";
 const pie = "Pie chart";
 const sequence = "Sequence diagram";
 const state = "State diagram";
 const timeline = "Timeline";
 const uj = "User journey diagram";
-const en = {
-	class: "Class diagram",
+
+export interface MermaidLocale {
+	class: string;
+	er: string;
+	flowchart: string;
+	gantt: string;
+	mermaid: string;
+	mindmap: string;
+	pie: string;
+	sequence: string;
+	state: string;
+	timeline: string;
+	uj: string;
+}
+
+const en: MermaidLocale = {
+	class: classDiagram,
 	er,
 	flowchart,
 	gantt,
-	mermaid: mermaid$1,
+	mermaid: mermaidLabel,
 	mindmap,
 	pie,
 	sequence,
@@ -36,10 +45,44 @@ const en = {
 	timeline,
 	uj
 };
-export default function mermaid({ locale: _locale, ...mermaidConfig } = {}) {
-	const locale = { ...en, ..._locale };
-	let m = window.mermaid;
-	const actionItems = [
+
+export interface MermaidPluginOptions extends MermaidConfig {
+	locale?: Partial<MermaidLocale>;
+}
+
+interface MermaidInstance {
+	initialize(config: MermaidConfig): void;
+	render(id: string, text: string, element?: HTMLElement): Promise<{ svg: string }>;
+}
+
+/** 读取 window 上的依赖全局变量（避免与依赖包自身的 UMD 类型声明冲突） */
+function readGlobal<K extends string, T>(key: K): T | undefined {
+	return (window as unknown as Record<string, unknown>)[key] as T | undefined;
+}
+
+export default function mermaid(options: MermaidPluginOptions = {}): BytemdPlugin {
+	const { locale: _locale, ...mermaidConfig } = options;
+	const locale: MermaidLocale = { ...en, ..._locale };
+	let m = readGlobal<"mermaid", MermaidInstance>("mermaid");
+	let pending: Promise<MermaidInstance> | null = null;
+
+	const load = async (): Promise<MermaidInstance | undefined> => {
+		if (m) return m;
+		if (!pending) {
+			pending = import("mermaid")
+				.then((c) => {
+					const instance = c.default as unknown as MermaidInstance;
+					m = instance;
+					return instance;
+				})
+				.finally(() => {
+					pending = null;
+				});
+		}
+		return pending;
+	};
+
+	const actionItems: Array<{ title: string; code: string }> = [
 		{
 			title: locale.flowchart,
 			code: `graph TD
@@ -146,34 +189,30 @@ another task      : 24d`
       `
 		}
 	];
+
 	return {
-		viewerEffect({ markdownBody }) {
+		viewerEffect({ markdownBody }: { markdownBody: HTMLElement }) {
 			(async () => {
 				const els = markdownBody.querySelectorAll("pre>code.language-mermaid");
 				if (els.length === 0) return;
-				if (!m) {
-					m = await import("mermaid").then((c) => c.default);
-					if (mermaidConfig) {
-						m.initialize(mermaidConfig);
-					}
+				const instance = await load();
+				if (!instance) return;
+				if (mermaidConfig) {
+					instance.initialize(mermaidConfig);
 				}
 				els.forEach((el, i) => {
 					const pre = el.parentElement;
-					const source = el.innerText;
+					const source = el.textContent ?? "";
 					const container = document.createElement("div");
 					container.classList.add("bytemd-mermaid");
 					container.style.lineHeight = "initial";
-					pre.replaceWith(container);
-					m.render(
-						`bytemd-mermaid-${Date.now()}-${i}`,
-						source,
-						// @ts-ignore
-						container
-					)
+					pre?.replaceWith(container);
+					instance
+						.render(`bytemd-mermaid-${Date.now()}-${i}`, source, container)
 						.then((svgCode) => {
 							container.innerHTML = svgCode.svg;
 						})
-						.catch((err) => {});
+						.catch(() => {});
 				});
 			})();
 		},
@@ -190,7 +229,7 @@ another task      : 24d`
 							type: "action",
 							click({ editor, appendBlock, codemirror }) {
 								const { line } = appendBlock("```mermaid\n" + code + "\n```");
-								editor.setSelection(codemirror.Pos(line + 1, 0), codemirror.Pos(line + code.split("\n").length));
+								editor.setSelection(codemirror.Pos(line + 1, 0), codemirror.Pos(line + 1, code.split("\n").length));
 								editor.focus();
 							}
 						}
