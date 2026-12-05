@@ -25,6 +25,18 @@
 	padding-left: 0;
 }
 
+/*
+ * 主题端的文章 CSS 仍硬编码 `pre > code` 的背景/前景，会覆盖 Shiki 注入到 pre 上的
+ * CSS 变量；这里用稳定类名 .code-block 以更高优先级消费变量，保证切换主题立即生效。
+ */
+.markdown-body pre {
+	background: var(--code-block-bg, transparent);
+}
+.markdown-body pre > code.code-block {
+	background: transparent;
+	color: var(--code-block-fg, inherit);
+}
+
 .markdown-body .line {
 	background-color: inherit;
 }

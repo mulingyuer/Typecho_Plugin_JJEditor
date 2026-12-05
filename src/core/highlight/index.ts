@@ -9,6 +9,8 @@ const LINE_CLASS = "line";
 const SHOW_NUMBER_CLASS = "has-line-number";
 /** 已高亮标记，避免重复处理 */
 const HIGHLIGHTED_ATTR = "data-code-highlighted";
+/** 稳定类名，供文章主题端样式覆盖预览中的 pre > code 背景/前景规则 */
+const CODE_BLOCK_CLASS = "code-block";
 /** 本次渲染使用的 Shiki 主题 id，切换主题时据此判断是否需要重渲 */
 const APPLIED_THEME_ATTR = "data-code-theme-applied";
 /** 存储主题 key，便于诊断 */
@@ -132,10 +134,12 @@ export default function highlight(options: HighlightPreviewPluginOptions = {}): 
 		const themeKey = currentThemeKey();
 		const themeId = resolveThemeId(themeKey);
 
-		// 只选真正需要处理的节点：同主题且已高亮/降级过的跳过，避免破坏现有 DOM
-		const pending = codeEls.filter(
-			(el) => el.getAttribute(APPLIED_THEME_ATTR) !== themeId || !(el.getAttribute(HIGHLIGHTED_ATTR) ?? "")
-		);
+		// 只选真正需要处理的节点：同主题且已成功高亮的跳过，失败块始终重试，避免残留旧样式或无法恢复
+		const pending = codeEls.filter((el) => {
+			const applied = el.getAttribute(APPLIED_THEME_ATTR);
+			if (applied !== themeId) return true;
+			return el.getAttribute(HIGHLIGHTED_ATTR) !== "done";
+		});
 		if (pending.length === 0) return;
 
 		let highlightCode: typeof import("./highlighter").highlightCode;
@@ -150,7 +154,7 @@ export default function highlight(options: HighlightPreviewPluginOptions = {}): 
 		for (const codeEl of pending) {
 			if (isCancelled?.()) return;
 			const themeKeyForEl = themeKey || FALLBACK_HIGHLIGHT_THEME;
-			codeEl.classList.add(SHOW_NUMBER_CLASS);
+			codeEl.classList.add(SHOW_NUMBER_CLASS, CODE_BLOCK_CLASS);
 			codeEl.setAttribute(THEME_ATTR, themeKeyForEl);
 
 			const rawText = (codeEl.textContent ?? "").replace(/\n$/, "");
@@ -159,6 +163,9 @@ export default function highlight(options: HighlightPreviewPluginOptions = {}): 
 
 			try {
 				const result = await highlightCode(rawText, langId, themeId);
+				// 重渲前清掉上一轮主题标记，避免旧主题残留导致后续判定误判
+				codeEl.removeAttribute(HIGHLIGHTED_ATTR);
+				codeEl.removeAttribute(APPLIED_THEME_ATTR);
 				codeEl.replaceChildren(buildTokensFragment(result.lines));
 
 				const pre = codeEl.closest("pre");
@@ -179,6 +186,7 @@ export default function highlight(options: HighlightPreviewPluginOptions = {}): 
 				}
 				codeEl.setAttribute(HIGHLIGHTED_ATTR, "fallback");
 			}
+			// 成功与降级都标记为已应用，下一轮同主题不再重复处理
 			codeEl.setAttribute(APPLIED_THEME_ATTR, themeId);
 		}
 	};

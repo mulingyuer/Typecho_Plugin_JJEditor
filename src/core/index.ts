@@ -15,7 +15,7 @@ import math from "./plugins/math";
 import mediumZoom from "@bytemd/plugin-medium-zoom";
 import mermaid from "./plugins/mermaid";
 import { MATH_LOCALE, MERMAID_LOCALE } from "./language/zh";
-import { MARKDOWN_HIGHLIGHT_MAP, FALLBACK_HIGHLIGHT_THEME, HIGHLIGHT_THEME_KEYS } from "./constant/markdown";
+import { FALLBACK_HIGHLIGHT_THEME, isHighlightThemeKey, resolveArticleHighlightKey } from "./constant/markdown";
 import { resolveThemeId } from "./highlight";
 import { HIGHLIGHT_THEME_CHANGE_EVENT } from "./highlight/theme-event";
 import type { EditorConfig, Plugins } from "./types";
@@ -77,8 +77,8 @@ export class JJEditor {
 	private fieldListeners: Array<{ target: EventTarget; type: string; listener: EventListener }> = [];
 	/** 文章主题状态 */
 	private articleTheme = DEFAULT_THEME;
-	/** 代码高亮主题 key（后台字段值，空串表示由文章主题映射） */
-	private highlightThemeKey = FALLBACK_HIGHLIGHT_THEME;
+	/** 代码高亮主题 key；空串表示由文章主题映射，非空为显式选择 */
+	private highlightThemeKey = "";
 
 	constructor() {
 		this.config = this.createDefaultConfig();
@@ -382,17 +382,26 @@ export class JJEditor {
 
 	/**
 	 * 读取代码高亮 key。
-	 * 字段为空或非法时使用文章主题映射；映射缺失时回退默认主题。
+	 * 字段合法时以字段为准；空值（“无”或缺失）按文章主题映射；
+	 * 未知/脏值统一回退默认掘金主题，避免预览拿到无效主题 id。
 	 */
 	private readHighlightKey(): string {
 		const raw = (this.highlightSelect?.value ?? "").trim();
-		if (raw !== "" && HIGHLIGHT_THEME_KEYS.includes(raw)) return raw;
-		return MARKDOWN_HIGHLIGHT_MAP[this.articleTheme] ?? FALLBACK_HIGHLIGHT_THEME;
+		if (raw !== "") {
+			return isHighlightThemeKey(raw) ? raw : FALLBACK_HIGHLIGHT_THEME;
+		}
+		return resolveArticleHighlightKey(this.articleTheme);
 	}
 
-	/** 提供给高亮插件的当前主题 key */
+	/** 是否已有用户显式选择的代码块主题（空值与脏值都不算） */
+	private hasExplicitHighlightTheme(): boolean {
+		const raw = (this.highlightSelect?.value ?? "").trim();
+		return raw !== "" && isHighlightThemeKey(raw);
+	}
+
+	/** 提供给高亮插件的当前主题 key；空值表示由文章主题映射 */
 	private getCurrentHighlightKey(): string {
-		return this.highlightThemeKey || FALLBACK_HIGHLIGHT_THEME;
+		return this.highlightThemeKey;
 	}
 
 	/** 归一化文章主题：空值回退默认主题 */
@@ -412,8 +421,8 @@ export class JJEditor {
 		this.articleTheme = next;
 		this.articleThemeLink.setAttribute("href", this.buildArticleThemeHref(next));
 
-		if ((this.highlightSelect?.value ?? "").trim() !== "") return;
-		const mapped = MARKDOWN_HIGHLIGHT_MAP[next] ?? FALLBACK_HIGHLIGHT_THEME;
+		if (this.hasExplicitHighlightTheme()) return;
+		const mapped = resolveArticleHighlightKey(next);
 		if (mapped === this.highlightThemeKey) return;
 		this.highlightThemeKey = mapped;
 		this.invalidateHighlight();
@@ -432,7 +441,7 @@ export class JJEditor {
 	}
 
 	getHighlightTheme(articleTheme: string): string {
-		return MARKDOWN_HIGHLIGHT_MAP[articleTheme] ?? FALLBACK_HIGHLIGHT_THEME;
+		return resolveArticleHighlightKey(articleTheme);
 	}
 
 	/** 当前代码高亮 key 对应的 Shiki 主题 id */

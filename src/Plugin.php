@@ -476,6 +476,10 @@ class Plugin implements PluginInterface
      * 该 Hook 在文章页与独立页面编辑页都会触发。友链字段只对独立页面有意义，
      * 因此这里无条件添加，由前端按页面类型决定是否读取。
      *
+     * 「文章主题」`markdownTheme` 与「文章代码块主题」`highlightTheme` 由
+     * Typecho_Theme_JJ 注入（见其 functions/utils.php），插件只读取、不重复注册，
+     * 避免同名字段出现两份导致前台取值不确定。
+     *
      * @param Layout $layout
      */
     public static function addFields($layout)
