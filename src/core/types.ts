@@ -7,11 +7,14 @@
  * @FilePath: /Typecho_Plugin_JJEditor/src/core/types.ts
  * 怎么可能会有bug！！！
  */
-import type { EditorProps } from "bytemd";
+import type { BytemdPlugin, BytemdViewerContext, EditorProps } from "bytemd";
 
-/** 编辑器配置类型 */
+/** 插件配置键名 */
+export type EditorConfigKey = keyof EditorConfig;
+
+/** 从 link[rel="jj_editor"] 读取的编辑器配置 */
 export interface EditorConfig {
-	/** 类型 */
+	/** 标识 */
 	rel: string;
 	/** 默认主题 */
 	["default-theme"]: string;
@@ -23,12 +26,18 @@ export interface EditorConfig {
 	linkage: string;
 	/** 是否开启数学公式 */
 	math: string;
-	/** 是否开启mermaid 图表 */
+	/** 是否开启 mermaid 图表 */
 	mermaid: string;
 }
 
+/** viewer effect 入参 */
+export type ViewerEffectArgs = BytemdViewerContext;
+
+/** viewer effect 形式的自定义插件 */
+export type ViewerEffectPlugin = Required<Pick<BytemdPlugin, "viewerEffect">>;
+
+/** 插件数组项 */
+export type PluginsItem = NonNullable<EditorProps["plugins"]>[number];
+
 /** 插件数组 */
-export type PluginsItem =
-	| Required<EditorProps>["plugins"][number]
-	| { viewerEffect({ markdownBody }: { markdownBody: any }): void };
 export type Plugins = PluginsItem[];

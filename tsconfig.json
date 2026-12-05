@@ -19,8 +19,5 @@
 		"noUnusedParameters": true,
 		"noFallthroughCasesInSwitch": true
 	},
-	"ts-node": {
-		"esm": true
-	},
-	"include": ["src"]
+	"include": ["src", "buildCommand", "vite.config.ts"]
 }

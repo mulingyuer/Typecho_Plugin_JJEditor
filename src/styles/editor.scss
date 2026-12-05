@@ -15,3 +15,42 @@
 .medium-zoom-image--opened {
 	z-index: 100;
 }
+
+/*
+ * 预览代码块：行号与底色。
+ * 行号样式来自文章主题包（后台未加载其 CSS），这里提供等价的轻量规则，
+ * 保证预览与前台的代码块观感一致；主题 CSS 存在时也不冲突（样式等价）。
+ */
+.markdown-body pre > code.has-line-number {
+	padding-left: 0;
+}
+
+/*
+ * 主题端的文章 CSS 仍硬编码 `pre > code` 的背景/前景，会覆盖 Shiki 注入到 pre 上的
+ * CSS 变量；这里用稳定类名 .code-block 以更高优先级消费变量，保证切换主题立即生效。
+ */
+.markdown-body pre {
+	background: var(--code-block-bg, transparent);
+}
+.markdown-body pre > code.code-block {
+	background: transparent;
+	color: var(--code-block-fg, inherit);
+}
+
+.markdown-body .line {
+	background-color: inherit;
+}
+
+.markdown-body .line::before {
+	content: attr(data-line-num);
+	color: gray;
+	user-select: none;
+	background-color: inherit;
+	text-align: center;
+	display: inline-block;
+	width: 18px;
+	padding: 0 10px;
+	box-sizing: content-box;
+	position: sticky;
+	left: 0;
+}
