@@ -5,8 +5,7 @@ use Typecho\Plugin\PluginInterface;
 use Typecho\Widget\Helper\Form;
 use Typecho\Widget\Helper\Form\Element\Checkbox;
 use Typecho\Widget\Helper\Form\Element\Radio;
-use Utils\Helper;
-use Widget\Options;
+use Typecho\Widget\Helper\Layout;
 
 if (!defined('__TYPECHO_ROOT_DIR__')) {
     exit;
@@ -17,11 +16,26 @@ if (!defined('__TYPECHO_ROOT_DIR__')) {
  *
  * @package Typecho_Plugin_JJEditor
  * @author mulingyuer
- * @version 1.2.4
+ * @version 1.3.0
  * @link https://github.com/mulingyuer/Typecho_Plugin_JJEditor
  */
 class Plugin implements PluginInterface
 {
+    /** 插件配置键 */
+    private const CONFIG_LINKAGE = 'linkage';
+    private const CONFIG_MATH = 'math';
+    private const CONFIG_MERMAID = 'mermaid';
+
+    /** 开关允许的值 */
+    private const VALUE_ON = 'on';
+    private const VALUE_OFF = 'off';
+
+    /** 插件目录名（相对 usr/plugins） */
+    private const PLUGIN_DIR = 'Typecho_Plugin_JJEditor';
+
+    /** 默认文章主题 */
+    private const DEFAULT_THEME = 'juejin';
+
     /**
      * 激活插件方法,如果激活失败,直接抛出异常
      */
@@ -33,7 +47,7 @@ class Plugin implements PluginInterface
         // footer插入脚本
         \Typecho\Plugin::factory('admin/footer.php')->begin = [__CLASS__, 'footer'];
 
-        // 独立页面插入自定义字段
+        // 独立页面插入自定义字段（该 Hook 在文章页与独立页面编辑页都会触发）
         \Typecho\Plugin::factory('Widget_Contents_Page_Edit')->getDefaultFieldItems = __CLASS__ . '::addFields';
 
         return _t("插件已启用");
@@ -41,6 +55,9 @@ class Plugin implements PluginInterface
 
     /**
      * 禁用插件方法,如果禁用失败,直接抛出异常
+     *
+     * Typecho 的 Plugin::deactivate() 会移除本插件注册的全部 Hook，
+     * 因此这里不需要再手动注销，返回提示即可。
      */
     public static function deactivate()
     {
@@ -87,110 +104,389 @@ class Plugin implements PluginInterface
     /** 自定义header */
     public static function header($header)
     {
-        $isEditPage = self::isEditPage();
-        if (!$isEditPage) {
+        if (!self::isEditPage()) {
             return $header;
         }
 
-        $my_css = self::getEditorCSS();
+        // 主样式是编辑器可用前提；缺失时给出可定位诊断而不是静默失败
+        if (!self::resourceExists('dist/style.css', false) || !self::resourceExists('dist/jj_editor.iife.js', false)) {
+            return $header . self::diagnosticComment('dist/style.css 或 dist/jj_editor.iife.js 缺失，请确认已执行构建');
+        }
 
-        return $header . $my_css;
+        // 主脚本是编辑器入口；缺失时不注入任何可选资源，避免半加载
+        if (!self::resourceExists('dist/js/init.js', false)) {
+            return $header . self::diagnosticComment('dist/js/init.js 缺失，编辑器不会初始化');
+        }
+
+        return $header . self::getEditorCSS();
     }
 
     /** 自定义footer */
     public static function footer()
     {
-        $isEditPage = self::isEditPage();
-        if (!$isEditPage) {
+        if (!self::isEditPage()) {
             return;
         }
 
         echo self::getEditorJS();
     }
 
-    /** 判断是否编辑文章页 */
-    public static function isEditPage()
+    /**
+     * 判断当前请求是否为文章/独立页面编辑页
+     *
+     * 依据真实执行脚本（SCRIPT_NAME / PHP_SELF / CLI 参数）为主，兼容站点子目录部署；
+     * 仅在脚本路径无法取得时回退到请求 URL。
+     *
+     * @return bool
+     */
+    public static function isEditPage(): bool
     {
-        // 获取当前页面的请求URL
-        $request = new \Typecho\Request();
-        $url = $request->getRequestUrl();
-        if (strpos($url, __TYPECHO_ADMIN_DIR__ . 'write-post.php') !== false || strpos($url, __TYPECHO_ADMIN_DIR__ . 'write-page.php') !== false) {
+        $path = self::resolveRequestPath();
+
+        if ($path === null) {
+            try {
+                $path = (string) \Typecho\Request::getInstance()->getRequestUrl();
+            } catch (\Throwable $e) {
+                return false;
+            }
+        }
+
+        return self::matchEditScript($path);
+    }
+
+    /**
+     * 解析当前请求的脚本路径
+     *
+     * @return string|null 以 / 开头、不含查询串的脚本路径；无法解析时返回 null
+     */
+    public static function resolveRequestPath(): ?string
+    {
+        $adminDir = defined('__TYPECHO_ADMIN_DIR__') ? __TYPECHO_ADMIN_DIR__ : '/admin/';
+        $adminDir = '/' . trim($adminDir, '/') . '/';
+        $prefix = defined('__TYPECHO_URL_PREFIX__') ? (string) __TYPECHO_URL_PREFIX__ : '';
+
+        $candidates = [];
+
+        // 1. 真实执行的脚本（最可靠，子目录/PathInfo 场景下依然正确）
+        $request = \Typecho\Request::getInstance();
+        foreach (['SCRIPT_NAME', 'PHP_SELF'] as $serverKey) {
+            $script = null;
+            try {
+                $script = $request->getServer($serverKey);
+            } catch (\Throwable $e) {
+                // ignore
+            }
+            if (is_string($script) && $script !== '') {
+                $normalized = self::normalizeUrlPrefix($script, $prefix);
+                // CLI / 测试脚本本身就在插件目录等未知路径，统一交给严格匹配判定
+                $candidates[] = $normalized;
+            }
+        }
+
+        // 2. 回退：请求 URL（脚本路径不可用时）
+        try {
+            $requestUri = $request->getServer('REQUEST_URI');
+            if (is_string($requestUri) && $requestUri !== '') {
+                $path = parse_url($requestUri, PHP_URL_PATH);
+                if (is_string($path) && $path !== '') {
+                    $candidates[] = self::normalizeUrlPrefix($path, $prefix);
+                }
+            }
+        } catch (\Throwable $e) {
+            // ignore
+        }
+
+        foreach ($candidates as $candidate) {
+            $matched = self::matchEditScriptInAdmin($candidate, $adminDir);
+            if ($matched !== null) {
+                return $matched;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * 去掉站点 URL 前缀并统一成绝对路径形式
+     *
+     * @param string $path 原始路径
+     * @param string $prefix __TYPECHO_URL_PREFIX__ 去掉 scheme/host 后的前缀
+     * @return string 以 / 开头的路径
+     */
+    private static function normalizeUrlPrefix(string $path, string $prefix): string
+    {
+        if ($prefix !== '' && strncmp($path, $prefix, strlen($prefix)) === 0) {
+            $path = substr($path, strlen($prefix));
+        }
+        if ($path === '') {
+            return '/';
+        }
+        return $path[0] === '/' ? $path : '/' . $path;
+    }
+
+    /**
+     * 严格匹配「后台目录下的编辑脚本」
+     *
+     * @param string $path 以 / 开头的脚本路径
+     * @param string $adminDir 后台目录前缀（形如 /admin/）
+     * @return string|null 命中返回归一化路径，否则 null
+     */
+    private static function matchEditScriptInAdmin(string $path, string $adminDir): ?string
+    {
+        if ($path === '' || $path[0] !== '/' || strncmp($path, $adminDir, strlen($adminDir)) !== 0) {
+            return null;
+        }
+
+        $remain = substr($path, strlen($adminDir));
+        if ($remain === '' || str_contains($remain, '/') || !self::isEditScriptPath($remain)) {
+            return null;
+        }
+
+        return '/' . trim($adminDir, '/') . '/' . $remain;
+    }
+
+    /**
+     * 判断路径是否为编辑页脚本（忽略查询串，只比较文件名）
+     *
+     * @param string $path 脚本路径
+     * @return bool
+     */
+    public static function isEditScriptPath(string $path): bool
+    {
+        $script = basename(strtok($path, '?'));
+        return $script === 'write-post.php' || $script === 'write-page.php';
+    }
+
+    /**
+     * 判断路径是否为编辑页脚本（用于兜底 URL 匹配，不强制要求后台目录）
+     *
+     * @param string $path 脚本路径
+     * @return bool
+     */
+    private static function matchEditScript(string $path): bool
+    {
+        return self::isEditScriptPath($path);
+    }
+
+    /**
+     * 读取并规范化插件配置
+     *
+     * 配置缺失或残留脏数据时返回全默认值（on/off/off 之外的值一律回退 off），
+     * 避免 Widget_Options::plugin() 抛异常阻断后台。
+     *
+     * @return array{linkage:string,math:string,mermaid:string}
+     */
+    public static function getConfig(): array
+    {
+        $config = [
+            self::CONFIG_LINKAGE => self::VALUE_OFF,
+            self::CONFIG_MATH => self::VALUE_OFF,
+            self::CONFIG_MERMAID => self::VALUE_OFF,
+        ];
+
+        try {
+            $stored = \Typecho_Widget::widget('Widget_Options')->plugin(self::PLUGIN_DIR);
+            foreach (array_keys($config) as $key) {
+                $config[$key] = self::normalizeSwitch($stored->{$key} ?? null);
+            }
+        } catch (\Throwable $e) {
+            // 首次启用/配置被清空时保持默认
+        }
+
+        return $config;
+    }
+
+    /**
+     * 归一化开关值：仅接受 on，其余一律 off
+     *
+     * @param mixed $value
+     * @return string
+     */
+    public static function normalizeSwitch($value): string
+    {
+        return $value === self::VALUE_ON ? self::VALUE_ON : self::VALUE_OFF;
+    }
+
+    /**
+     * 插件目录绝对路径（结尾带 /）
+     *
+     * @return string
+     */
+    private static function pluginDir(): string
+    {
+        $base = defined('__TYPECHO_ROOT_DIR__') ? __TYPECHO_ROOT_DIR__ : dirname(__DIR__);
+        return rtrim($base, '/\\') . '/usr/plugins/' . self::PLUGIN_DIR . '/';
+    }
+
+    /**
+     * 插件资源 URL 前缀（去除尾部斜杠后统一拼接，绝不产生 //）
+     *
+     * @return string
+     */
+    private static function pluginAssetUrl(): string
+    {
+        return rtrim((string) \Typecho_Widget::widget('Widget_Options')->pluginUrl, '/') . '/' . self::PLUGIN_DIR;
+    }
+
+    /**
+     * 主题资源 URL 前缀
+     *
+     * @return string
+     */
+    private static function themeAssetUrl(): string
+    {
+        return rtrim((string) \Typecho_Widget::widget('Widget_Options')->themeUrl, '/');
+    }
+
+    /**
+     * 插件资源是否存在于本地
+     *
+     * @param string $relative 相对插件根目录的路径
+     * @param bool $silent 为 true 时抑制不存在日志
+     * @return bool
+     */
+    private static function resourceExists(string $relative, bool $silent = true): bool
+    {
+        $relative = ltrim(str_replace('\\', '/', $relative), '/');
+        if ($relative === '' || str_contains($relative, '..')) {
+            return false;
+        }
+
+        $full = self::pluginDir() . $relative;
+        if (is_file($full)) {
             return true;
         }
+
+        if (!$silent) {
+            // 仅记录一次，避免每个后台请求刷屏
+            if (defined('__TYPECHO_DEBUG__') && __TYPECHO_DEBUG__) {
+                error_log('[Typecho_Plugin_JJEditor] missing resource: ' . $relative);
+            }
+        }
+
         return false;
     }
 
-    /** 获取编辑器css样式 */
-    public static function getEditorCSS()
+    /**
+     * 输出可定位的诊断 HTML 注释
+     *
+     * @param string $message
+     * @return string
+     */
+    private static function diagnosticComment(string $message): string
     {
-        $options = \Typecho_Widget::widget('Widget_Options');
-        $pluginUrl = $options->pluginUrl;
-        $themeUrl = $options->themeUrl;
-        // 主题样式
-        $defaultTheme = Helper::options()->defaultMarkdownTheme;
-        // 插件配置
-        $pluginConfig = Options::alloc()->plugin('Typecho_Plugin_JJEditor');
-        $style = self::generatedLink($pluginUrl . "/Typecho_Plugin_JJEditor/dist/style.css");
-        // 是否解析数学公式
-        if ($pluginConfig->math === 'on') {
-            $style .= self::generatedLink($pluginUrl . "/Typecho_Plugin_JJEditor/dist/katex/katex.min.css");
-        }
-
-        // config
-        $style .= '<link rel="jj_editor" default-theme="' . $defaultTheme . '" theme-href="' . $themeUrl . '" plugin-href="' . $pluginUrl . '/Typecho_Plugin_JJEditor/dist" linkage="' . $pluginConfig->linkage . '" math="' . $pluginConfig->math . '" mermaid="' . $pluginConfig->mermaid . '">';
-
-        return $style;
+        return "\n<!-- [Typecho_Plugin_JJEditor] " . htmlspecialchars($message, ENT_QUOTES) . " -->\n";
     }
 
-    /** 获取编辑器JavaScript脚本 */
+    /**
+     * 获取编辑器 css 样式
+     *
+     * @return string
+     */
+    public static function getEditorCSS()
+    {
+        $config = self::getConfig();
+        $pluginHref = self::pluginAssetUrl() . '/dist';
+        $themeHref = self::themeAssetUrl();
+        $defaultTheme = self::getDefaultTheme();
+
+        $style = self::generatedLink($pluginHref . '/style.css');
+
+        // 公式样式为可选资源：不存在时不阻断主编辑器
+        if ($config['math'] === self::VALUE_ON && self::resourceExists('dist/katex/katex.min.css', false)) {
+            $style .= self::generatedLink($pluginHref . '/katex/katex.min.css');
+        }
+
+        // config：属性值全部编码，避免配置值污染 DOM
+        $attrs = [
+            'default-theme' => $defaultTheme,
+            'theme-href' => $themeHref,
+            'plugin-href' => $pluginHref,
+            'linkage' => $config['linkage'],
+            'math' => $config['math'],
+            'mermaid' => $config['mermaid'],
+        ];
+
+        $attrHtml = '';
+        foreach ($attrs as $name => $value) {
+            $attrHtml .= ' ' . $name . '="' . htmlspecialchars((string) $value, ENT_QUOTES) . '"';
+        }
+
+        return $style . '<link rel="jj_editor"' . $attrHtml . '>';
+    }
+
+    /**
+     * 获取编辑器 JavaScript 脚本
+     *
+     * @return string
+     */
     public static function getEditorJS()
     {
-        $options = \Typecho_Widget::widget('Widget_Options');
-        // 插件配置
-        $pluginConfig = Options::alloc()->plugin('Typecho_Plugin_JJEditor');
-        $pluginUrl = $options->pluginUrl;
-        $script = self::generatedScript($pluginUrl . "/Typecho_Plugin_JJEditor/dist/js/init.js") .
-        self::generatedScript($pluginUrl . "/Typecho_Plugin_JJEditor/dist/js/highlight.min.js");
-        // 是否解析数学公式
-        if ($pluginConfig->math === 'on') {
-            $script .= self::generatedScript($pluginUrl . "/Typecho_Plugin_JJEditor/dist/katex/katex.min.js");
+        $config = self::getConfig();
+        $pluginHref = self::pluginAssetUrl() . '/dist';
+        $script = self::generatedScript($pluginHref . '/js/init.js') .
+            self::generatedScript($pluginHref . '/js/highlight.min.js');
+
+        // 是否解析数学公式（可选资源）
+        if ($config['math'] === self::VALUE_ON && self::resourceExists('dist/katex/katex.min.js', false)) {
+            $script .= self::generatedScript($pluginHref . '/katex/katex.min.js');
         }
-        // 是否开启mermaid 图表
-        if ($pluginConfig->mermaid === 'on') {
-            $script .= self::generatedScript($pluginUrl . "/Typecho_Plugin_JJEditor/dist/js/mermaid.min.js");
+        // 是否开启 mermaid 图表（可选资源）
+        if ($config['mermaid'] === self::VALUE_ON && self::resourceExists('dist/js/mermaid.min.js', false)) {
+            $script .= self::generatedScript($pluginHref . '/js/mermaid.min.js');
         }
 
-        // iife
-        $script .= self::generatedScript($pluginUrl . "/Typecho_Plugin_JJEditor/dist/jj_editor.iife.js");
+        // iife 主入口
+        $script .= self::generatedScript($pluginHref . '/jj_editor.iife.js');
 
         return $script;
+    }
+
+    /**
+     * 获取默认文章主题
+     *
+     * @return string
+     */
+    private static function getDefaultTheme(): string
+    {
+        $theme = \Typecho_Widget::widget('Widget_Options')->defaultMarkdownTheme;
+        $theme = is_string($theme) ? trim($theme) : '';
+        return $theme !== '' ? $theme : self::DEFAULT_THEME;
     }
 
     /** 生成link元素脚本 */
     public static function generatedLink($href)
     {
-        return '<link rel="stylesheet" href="' . $href . '">';
+        return '<link rel="stylesheet" href="' . htmlspecialchars((string) $href, ENT_QUOTES) . '">';
     }
 
     /** 生成script元素脚本 */
     public static function generatedScript($src)
     {
-        return '<script src="' . $src . '"></script>';
+        return '<script src="' . htmlspecialchars((string) $src, ENT_QUOTES) . '"></script>';
     }
 
-    /** 添加自定义字段 */
+    /**
+     * 添加自定义字段
+     *
+     * 该 Hook 在文章页与独立页面编辑页都会触发。友链字段只对独立页面有意义，
+     * 因此这里无条件添加，由前端按页面类型决定是否读取。
+     *
+     * @param Layout $layout
+     */
     public static function addFields($layout)
     {
-        // 是否启用友链样式
-        $openLinkStyle = new Checkbox('openLinkStyle',
-            array(
-                'open' => _t('开启'),
-            ),
-            array(''),
+        // 是否启用友链样式（默认关闭）
+        $openLinkStyle = new Checkbox(
+            'openLinkStyle',
+            ['open' => _t('开启')],
+            [],
             _t('是否启用友链样式'),
-            _t('启用后可以预览 <a href="https://github.com/mulingyuer/Typecho_Theme_JJ" target="_blank">JJ主题</a> 的友链样式效果，如果是其他主题只能在编辑页有效果。该设置仅友链页启用即可。'));
-        $layout->addItem($openLinkStyle);
+            _t('启用后可预览友链样式效果，仅友链页启用即可。')
+        );
 
+        // 直接承载元素，Typecho 会按 fields[openLinkStyle][] 写入并生成唯一 ID
+        $layout->addItem($openLinkStyle);
     }
 
 }

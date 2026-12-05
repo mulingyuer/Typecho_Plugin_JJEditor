@@ -20,12 +20,27 @@ import { MARKDOWN_HIGHLIGHT_MAP } from "./constant/markdown";
 import type { EditorConfig, Plugins } from "./types";
 import image from "./plugins/image";
 
+/** 默认文章主题 */
+const DEFAULT_THEME = "juejin";
+
+/** 标记插件动态创建的 link 元素，便于重复初始化与清理 */
+const LINK_OWNER_ATTR = "data-jj-editor";
+
+/** 缺少元素时给出可定位错误 */
+function requiredElement<T extends Element>(selector: string, label: string): T | null {
+	const el = document.querySelector<T>(selector);
+	if (!el) {
+		console.error(`[Typecho_Plugin_JJEditor] 缺少必要元素：${label}（${selector}），编辑器已停止初始化`);
+	}
+	return el;
+}
+
 export class JJEditor {
 	/** 默认的编辑器TextArea元素 */
-	private defaultTextArea: HTMLTextAreaElement = document.getElementById("text") as HTMLTextAreaElement;
+	private defaultTextArea: HTMLTextAreaElement | null = null;
 	/** 编辑器容器 */
-	private editorContainer = document.querySelector(".jj-editor-container") as HTMLDivElement;
-	/** 文本 */
+	private editorContainer: HTMLDivElement | null = null;
+	/** 当前文本 */
 	private text: string = "";
 	/** 掘金编辑器实例 */
 	private editor: Editor | undefined;
@@ -44,21 +59,51 @@ export class JJEditor {
 	/** 文章主题link元素 */
 	private articleThemeLink = this.createLinkElement();
 	// 文章主题select元素
-	private articleSelect: HTMLSelectElement | null = document.querySelector('select[name="fields[markdownTheme]"]');
+	private articleSelect: HTMLSelectElement | null = null;
 	/** 代码高亮主题link元素 */
 	private highlightThemeLink = this.createLinkElement();
 	// 代码高亮主题
-	private highlightSelect: HTMLSelectElement | null = document.querySelector('select[name="fields[highlightTheme]"]');
+	private highlightSelect: HTMLSelectElement | null = null;
 	// 友链样式checkbox元素
-	private linksStyleCheckBox: HTMLInputElement | null = document.querySelector('input[name="fields[openLinkStyle][]"]');
+	private linksStyleCheckBox: HTMLInputElement | null = null;
 	// 友链样式link元素
 	private linksLink = this.createLinkElement();
+	/** 是否已销毁 */
+	private destroyed = false;
+	/** 原生 textarea value setter */
+	private originalTextareaSetter: ((value: string) => void) | null = null;
+	/** textarea setter 拦截是否就绪 */
+	private watchingTextarea = false;
+	/** 字段/textarea 监听器，便于清理 */
+	private fieldListeners: Array<{ target: EventTarget; type: string; listener: EventListener }> = [];
 
 	constructor() {
+		// 重复初始化保护
+		if (this.hasInitialized()) {
+			console.warn("[Typecho_Plugin_JJEditor] 检测到重复初始化，已忽略");
+			return;
+		}
+		this.defaultTextArea = requiredElement<HTMLTextAreaElement>("#text", "文章内容输入框");
+		this.editorContainer = requiredElement<HTMLDivElement>(".jj-editor-container", "编辑器容器");
+
+		if (!this.defaultTextArea || !this.editorContainer) {
+			// 缺少必要元素时停止初始化，保留原始 textarea
+			return;
+		}
+
+		this.editorContainer.dataset.jjEditor = "1";
+		this.articleSelect = document.querySelector('select[name="fields[markdownTheme]"]');
+		this.highlightSelect = document.querySelector('select[name="fields[highlightTheme]"]');
+
 		Object.assign(this.config, this.getConfig());
 		this.initPreviewStyle();
 		this.initLinksPreviewStyle();
 		this.initEditor();
+	}
+
+	/** 是否已初始化过 */
+	private hasInitialized(): boolean {
+		return document.querySelector(".jj-editor-container[data-jj-editor]") !== null;
 	}
 
 	/** 获取编辑器插件配置数据 */
@@ -100,11 +145,12 @@ export class JJEditor {
 			plugins.push(mermaid({ locale: MERMAID_LOCALE }));
 		}
 
+		this.text = this.readInitialValue();
 		//创建编辑器实例
 		this.editor = new Editor({
-			target: this.editorContainer,
+			target: this.editorContainer as HTMLDivElement,
 			props: {
-				value: (this.text = this.defaultTextArea.value),
+				value: this.text,
 				locale: zhHans,
 				plugins
 			}
@@ -113,52 +159,118 @@ export class JJEditor {
 		this.editor.$on("change", (event) => {
 			this.text = event.detail.value;
 			this.editor?.$set({ value: event.detail.value });
-			this.defaultTextArea.value = event.detail.value;
+			this.syncEditorToTextarea();
 		});
-		// 监听textarea变化
-		this.watchTextAreaValue(this.defaultTextArea);
+		// 监听 textarea 变化（原生 setter / input / 程序化赋值）
+		this.installTextareaWatcher();
+		// 表单提交前确保 textarea 为最终值
+		this.defaultTextArea?.form?.addEventListener("submit", () => this.syncEditorToTextarea());
+	}
+
+	/** 读取初始值 */
+	private readInitialValue(): string {
+		if (!this.defaultTextArea) return "";
+		return this.defaultTextArea.value ?? "";
+	}
+
+	/** 编辑器 → textarea：仅真实差异时更新 */
+	private syncEditorToTextarea() {
+		const textarea = this.defaultTextArea;
+		if (!textarea) return;
+		if (textarea.value === this.text) return;
+		if (this.originalTextareaSetter) {
+			this.originalTextareaSetter.call(textarea, this.text);
+		} else {
+			textarea.value = this.text;
+		}
+	}
+
+	/** textarea → 编辑器：仅真实差异时更新 */
+	private syncTextareaToEditor() {
+		const textarea = this.defaultTextArea;
+		if (!textarea || !this.editor) return;
+		const value = textarea.value ?? "";
+		if (this.text === value) return;
+		this.text = value;
+		this.editor.$set({ value });
+	}
+
+	/**
+	 * 监听 textarea 值变化
+	 *
+	 * 覆盖原生 value setter、input 与 change 三类赋值方式；
+	 * 不做光标移动/定时器等副作用，避免打断正常输入。
+	 */
+	private installTextareaWatcher() {
+		const textarea = this.defaultTextArea;
+		if (!textarea || this.watchingTextarea) return;
+		this.watchingTextarea = true;
+
+		const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+		if (descriptor && typeof descriptor.set === "function") {
+			this.originalTextareaSetter = descriptor.set;
+			const self = this;
+			const originalSetter = descriptor.set;
+			try {
+				Object.defineProperty(textarea, "value", {
+					configurable: true,
+					enumerable: descriptor.enumerable,
+					get: descriptor.get,
+					set(newValue: string) {
+						originalSetter.call(this, newValue);
+						if (self.destroyed) return;
+						self.syncTextareaToEditor();
+					}
+				});
+			} catch (e) {
+				this.originalTextareaSetter = null;
+			}
+		}
+
+		const onInput = () => this.syncTextareaToEditor();
+		textarea.addEventListener("input", onInput);
+		textarea.addEventListener("change", onInput);
+		this.fieldListeners.push(
+			{ target: textarea, type: "input", listener: onInput },
+			{ target: textarea, type: "change", listener: onInput }
+		);
 	}
 
 	/** 初始化预览样式 */
 	private initPreviewStyle() {
 		const baseHref = `${this.config["plugin-href"]}/css/base.css`;
-		let articleTheme = "juejin";
+		let articleTheme = DEFAULT_THEME;
 		// 如果没有联动使用插件自带的样式
 		let articleThemeHref = `${this.config["plugin-href"]}/css/juejin.css`;
-		let highlightTheme = "juejin";
+		let highlightTheme = DEFAULT_THEME;
 		// 如果没有联动使用插件自带的样式
 		let highlightThemeHref = `${this.config["plugin-href"]}/css/highlight_juejin.css`;
 		//是否联动JJ主题
 		if (this.config.linkage === "on") {
-			// 文章主题
 			if (this.articleSelect) {
-				articleTheme = this.articleSelect.value;
-				if (this.config["default-theme"] !== "juejin" && articleTheme === "juejin") {
-					articleTheme = this.config["default-theme"];
-				}
-				//事件监听
-				this.articleSelect.addEventListener("change", (event) => {
-					const aTheme = (event.currentTarget as HTMLSelectElement).value;
+				articleTheme = this.normalizeTheme(this.articleSelect.value, this.config["default-theme"]);
+				// 主题切换：只更新对应 link，不重建编辑器
+				this.bindFieldChange(this.articleSelect, () => {
+					const aTheme = this.normalizeTheme(this.articleSelect!.value, this.config["default-theme"]);
 					const href = `${this.config["theme-href"]}/static/css/markdown/${aTheme}.css`;
 					this.articleThemeLink.setAttribute("href", href);
 					// 如果用户没有指定代码高亮主题，采用主题配套的代码高亮
 					if (this.highlightSelect && this.highlightSelect.value.trim() === "") {
-						const hTheme = MARKDOWN_HIGHLIGHT_MAP[aTheme as keyof typeof MARKDOWN_HIGHLIGHT_MAP] ?? "juejin";
-						const href = `${this.config["theme-href"]}/static/css/highlight/${hTheme}.css`;
-						this.highlightThemeLink.setAttribute("href", href);
+						const hTheme = MARKDOWN_HIGHLIGHT_MAP[aTheme as keyof typeof MARKDOWN_HIGHLIGHT_MAP] ?? DEFAULT_THEME;
+						const highlightHref = `${this.config["theme-href"]}/static/css/highlight/${hTheme}.css`;
+						this.highlightThemeLink.setAttribute("href", highlightHref);
 					}
 				});
 			}
 
 			// 代码高亮主题
 			if (this.highlightSelect) {
-				highlightTheme = this.highlightSelect.value;
-				if (highlightTheme.trim() === "") {
-					highlightTheme = MARKDOWN_HIGHLIGHT_MAP[articleTheme as keyof typeof MARKDOWN_HIGHLIGHT_MAP] ?? "juejin";
-				}
-				//事件监听
-				this.highlightSelect.addEventListener("change", (event) => {
-					const theme = (event.currentTarget as HTMLSelectElement).value;
+				highlightTheme = this.normalizeHighlight(this.highlightSelect.value, articleTheme);
+				this.bindFieldChange(this.highlightSelect, () => {
+					const theme = this.normalizeHighlight(
+						this.highlightSelect!.value,
+						this.normalizeTheme(this.articleSelect?.value ?? DEFAULT_THEME, this.config["default-theme"])
+					);
 					const href = `${this.config["theme-href"]}/static/css/highlight/${theme}.css`;
 					this.highlightThemeLink.setAttribute("href", href);
 				});
@@ -169,34 +281,25 @@ export class JJEditor {
 			highlightThemeHref = `${this.config["theme-href"]}/static/css/highlight/${highlightTheme}.css`;
 		}
 
-		// 设置link元素href
-		this.baseLink.setAttribute("href", baseHref);
-		this.articleThemeLink.setAttribute("href", articleThemeHref);
-		this.highlightThemeLink.setAttribute("href", highlightThemeHref);
-		// 插入元素
-		document.head.appendChild(this.baseLink);
-		document.head.appendChild(this.articleThemeLink);
-		document.head.appendChild(this.highlightThemeLink);
+		// 插入 link 元素（单一实例，避免重复）
+		this.appendLink(this.baseLink, baseHref);
+		this.appendLink(this.articleThemeLink, articleThemeHref);
+		this.appendLink(this.highlightThemeLink, highlightThemeHref);
 	}
 
 	/** 初始化友链预览样式 */
 	private initLinksPreviewStyle() {
-		// 插入元素
-		document.head.appendChild(this.linksLink);
-		// 设置link的href
+		this.linksStyleCheckBox = document.querySelector('input[name="fields[openLinkStyle][]"]');
+		// 缺少友链字段时不注册监听
+		this.appendLink(this.linksLink, "");
 		if (!this.linksStyleCheckBox) return;
 		const href = `${this.config["plugin-href"]}/css/links.css`;
-		// 判断是否选中
 		if (this.linksStyleCheckBox.checked) {
 			this.linksLink.setAttribute("href", href);
 		}
-		// 监听事件
-		this.linksStyleCheckBox.addEventListener("change", () => {
-			if (this.linksStyleCheckBox!.checked) {
-				this.linksLink.setAttribute("href", href);
-			} else {
-				this.linksLink.setAttribute("href", "");
-			}
+		this.bindFieldChange(this.linksStyleCheckBox, () => {
+			// 取消选择时移除 href，与选中时保持同一实现
+			this.linksLink.setAttribute("href", this.linksStyleCheckBox!.checked ? href : "");
 		});
 	}
 
@@ -205,41 +308,71 @@ export class JJEditor {
 		const link = document.createElement("link");
 		link.setAttribute("rel", rel);
 		link.setAttribute("type", "text/css");
+		link.setAttribute(LINK_OWNER_ATTR, "1");
 		if (href) link.setAttribute("href", href);
 		return link;
 	}
 
-	/** 监听textarea的value变化 */
-	private watchTextAreaValue(textarea: HTMLTextAreaElement) {
-		const self = this;
-		// 默认的对象描述
-		const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!;
-		const originalSetter = descriptor.set!;
-		// timer
-		let timer: ReturnType<typeof setTimeout> | null = null;
+	/** 插入（或复用）唯一样式元素 */
+	private appendLink(link: HTMLLinkElement, href: string) {
+		link.setAttribute("href", href);
+		if (link.isConnected) return;
+		document.head.appendChild(link);
+	}
 
-		Object.defineProperty(textarea, "value", {
-			set(newValue) {
-				// 调用原生的 setter
-				originalSetter.call(this, newValue);
+	/** 绑定字段变化并登记，便于销毁 */
+	private bindFieldChange(target: HTMLElement, handler: () => void) {
+		const listener = () => {
+			if (this.destroyed) return;
+			handler();
+		};
+		target.addEventListener("change", listener);
+		this.fieldListeners.push({ target, type: "change", listener });
+	}
 
-				// 更新编辑器文本
-				if (self.text !== newValue) {
-					self.editor?.$set({ value: newValue });
-					// 取消选择文本
-					if (timer) {
-						clearTimeout(timer);
-						timer = null;
-					}
-					timer = setTimeout(() => {
-						const selection = window.getSelection();
-						selection?.removeAllRanges();
-						textarea.focus();
-						textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-					});
-				}
-			},
-			get: descriptor.get
+	/** 归一化文章主题：空值/未知值回退 */
+	private normalizeTheme(value: string, fallback: string): string {
+		const theme = (value ?? "").trim();
+		if (theme === "") return (fallback || DEFAULT_THEME).trim() || DEFAULT_THEME;
+		return theme;
+	}
+
+	/** 归一化代码高亮主题：空值使用主题映射，未知值回退 juejin */
+	private normalizeHighlight(value: string, articleTheme: string): string {
+		const theme = (value ?? "").trim();
+		if (theme === "") {
+			return MARKDOWN_HIGHLIGHT_MAP[articleTheme as keyof typeof MARKDOWN_HIGHLIGHT_MAP] ?? DEFAULT_THEME;
+		}
+		return theme;
+	}
+
+	/**
+	 * 释放资源：移除监听器、动态样式并销毁编辑器实例
+	 *
+	 * 仅清理插件自身创建的元素与监听，不改动 Typecho 原生 DOM。
+	 */
+	destroy() {
+		if (this.destroyed) return;
+		this.destroyed = true;
+
+		this.fieldListeners.forEach(({ target, type, listener }) => {
+			target.removeEventListener(type, listener);
 		});
+		this.fieldListeners = [];
+
+		document.querySelectorAll(`link[${LINK_OWNER_ATTR}]`).forEach((el) => el.remove());
+
+		try {
+			this.editor?.destroy?.();
+		} catch (e) {
+			// ignore
+		}
+		this.editor = undefined;
+		this.watchingTextarea = false;
+	}
+
+	/** 页面销毁前清理（供页面级调用） */
+	dispose() {
+		this.destroy();
 	}
 }

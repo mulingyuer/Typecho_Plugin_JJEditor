@@ -8,8 +8,16 @@
  * 怎么可能会有bug！！！
  */
 (function () {
-	var editor = document.getElementById("text");
+	var textarea = document.getElementById("text");
+	if (!textarea) {
+		// 非编辑页或 DOM 尚未就绪：静默退出，不影响 Typecho 原生编辑器
+		return;
+	}
+	// 已初始化则不重复插入容器
+	if (textarea.parentElement && textarea.parentElement.querySelector(".jj-editor-container")) {
+		return;
+	}
 	var div = document.createElement("div");
 	div.classList.add("jj-editor-container");
-	editor.after(div);
+	textarea.after(div);
 })();
